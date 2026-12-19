@@ -1,7 +1,7 @@
 // 『迷宮サラリーマン』データ定義（すべてオリジナル）
 'use strict';
 const DATA = {
-  version: 'v1.0',
+  version: 'v2.0',
   village: 'よるまち村',
   treasure: '暁の宝玉',
   // kind: weapon/shield/scroll/pot/staff/herb/food

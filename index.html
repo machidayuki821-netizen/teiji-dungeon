@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#1c262b">
+<meta name="theme-color" content="#14100c">
 <meta name="description" content="迷宮サラリーマン - スマホ特化ターン制ローグライクダンジョン">
 <title>迷宮サラリーマン</title>
 <link rel="stylesheet" href="style.css">
@@ -19,8 +19,8 @@
     </div>
   </header>
   <div id="stage-wrap">
-    <canvas id="game" width="396" height="396" aria-label="ゲーム画面"></canvas>
-    <div id="version">v1.0</div>
+    <canvas id="game" width="792" height="792" aria-label="ゲーム画面"></canvas>
+    <canvas id="minimap" width="132" height="90"></canvas><div id="version">v2.0</div>
   </div>
   <div id="log" aria-live="polite"></div>
   <div id="controls">
@@ -45,6 +45,7 @@
     </div>
   </div>
 </div>
+<script src="sprites.js"></script>
 <script src="data.js"></script>
 <script src="game.js"></script>
 </body>
