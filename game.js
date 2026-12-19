@@ -1,9 +1,10 @@
-// 『迷宮サラリーマン』 v2.1 - オリジナル作品。素材・名称・音はすべて自作。
+// 『迷宮サラリーマン』 v2.2 - オリジナル作品。素材・名称・音はすべて自作。
 'use strict';
 const $ = id => document.getElementById(id);
 const cv = $('game'), ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality='high';
-const TILE = 72, VIEW = 11, MW = 44, MH = 30;
+const TILE = 72, VIEW = 9, MW = 44, MH = 30;
+const ZOOM = 792/(VIEW*TILE); // 1マスを大きく見せる（v2.2）
 const DIRS = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
 let uidSeq = 1;
 const rnd = (a,b)=>a+Math.floor(Math.random()*(b-a+1));
@@ -21,7 +22,7 @@ let logs = [];
 function load(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}}
 function saveProfile(){try{localStorage.setItem('meikyu_profile_v1',JSON.stringify(profile))}catch(e){}}
 function saveRun(){try{ if(run) localStorage.setItem('meikyu_run_v1',JSON.stringify(run)); else localStorage.removeItem('meikyu_run_v1');}catch(e){}}
-function log(msg){logs.push(msg); if(logs.length>60)logs.shift(); $('log').innerHTML=logs.slice(-8).map(m=>'<div>'+esc(m)+'</div>').join(''); $('log').scrollTop=9999;}
+function log(msg){logs.push(msg); if(logs.length>60)logs.shift(); $('log').innerHTML=logs.slice(-3).map(m=>'<div>'+esc(m)+'</div>').join(''); $('log').scrollTop=9999;}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 
 // ---------- アイテム ----------
@@ -185,7 +186,7 @@ function showResult(result){
   const body=result==='death'
     ?'<p>迷宮の闇に倒れた。持ち物は失ったが、倉庫に預けた品と経験は残っている。</p><p>到達最高：'+profile.best+'階／挑戦'+profile.runs+'回</p>'
     :'<p>'+(result==='clear'?DATA.treasure+'を持ち帰り、村に平和が戻った。果てなし迷宮（99階・持ち込み不可）が解放された！':'果てなし迷宮99階を踏破した。')+'</p>';
-  openPanel(title,body+'<button class="bigbtn gold" onclick="closePanel()">村へ</button>');
+  openPanel(title,body+'<div class="menu-list">'+menuItemHTML('▶','村へ','','closePanel()','primary')+'</div>');
 }
 
 // ---------- ターン処理 ----------
@@ -259,20 +260,21 @@ function attackFacing(){
   if(mode!=='dungeon'||!run)return;const p=run.player,d=DIRS[p.dir];
   const m=monsterAt(p.x+d[0],p.y+d[1]);
   if(m){attackMonster(m);endTurn();}
-  else{log('空を切った。');endTurn();}
+  else{log('空を切った。');fxSwing(p.x+d[0],p.y+d[1],false,false,0);endTurn();}
 }
 function attackMonster(m){
   const d=DATA.monsters[m.id];profile.seen[m.id]=true;
   if(m.disguised){m.disguised=false;log('アイテムだと思ったら'+d.name+'だった！');}
   let dmg=Math.max(1,atkPower()-d.def+rnd(-2,3));
-  if(chance(.08)){log('会心の一撃！');dmg*=2;}
-  if(chance(.07)){log(d.name+'に攻撃が外れた。');return;}
+  const crit=chance(.08);
+  if(crit){log('会心の一撃！');dmg*=2;}
+  if(chance(.07)){log(d.name+'に攻撃が外れた。');fxSwing(m.x,m.y,false,false,0,m);return;}
   const w=weapon();
   if(w&&w.marks.includes('炎'))dmg+=rnd(2,5);
   if(w&&w.marks.includes('雷')&&chance(.25)){dmg+=rnd(4,9);log('稲妻が走った！');}
   if(w&&w.marks.includes('聖')&&(d.shape==='skeleton'||d.shape==='ghost'))dmg+=6;
   if(w&&w.marks.includes('竜')&&d.shape==='dragon')dmg+=10;
-  m.hp-=dmg;m.awake=true;sfx('hit');fxHit(m,dmg);
+  m.hp-=dmg;m.awake=true;sfx('hit');fxHit(m,dmg,crit);
   log(d.name+'に'+dmg+'のダメージ！');
   if(w&&w.marks.includes('氷')&&chance(.3)){m.status.slow=5;log(d.name+'は鈍くなった。');}
   if(m.hp<=0)killMonster(m);
@@ -282,8 +284,9 @@ function attackMonster(m){
   }
 }
 function killMonster(m){
+  fxRing(m.x,m.y,'rgba(255,224,130,',90,420);fxBurst(m.x,m.y,'#ffe082',26);
   const d=DATA.monsters[m.id];profile.killed[m.id]=(profile.killed[m.id]||0)+1;profile.seen[m.id]=true;
-  log(d.name+'を倒した！経験値'+d.exp);fxBurst(m.x,m.y,'#ffe082');
+  log(d.name+'を倒した！経験値'+d.exp);
   const gold=rnd(5,20)+run.floor*2;profile.gold+=gold;log(gold+'Gを手に入れた。');
   if(m.loot){run.items.push({x:m.x,y:m.y,item:m.loot});log('盗まれた'+itemName(m.loot)+'を取り戻した！');}
   else if(chance(.18)){run.items.push({x:m.x,y:m.y,item:makeItem(pick(itemPool(run.floor)))});log('アイテムを落とした。');}
@@ -292,7 +295,7 @@ function killMonster(m){
 }
 function gainExp(n){
   const p=run.player;p.exp+=n;
-  while(p.exp>=p.lv*12){p.exp-=p.lv*12;p.lv++;p.maxhp+=6;p.hp=Math.min(p.maxhp,p.hp+12);p.power+=1;log('レベル'+p.lv+'になった！');sfx('level');}
+  while(p.exp>=p.lv*12){p.exp-=p.lv*12;p.lv++;p.maxhp+=6;p.hp=Math.min(p.maxhp,p.hp+12);p.power+=1;log('レベル'+p.lv+'になった！');sfx('level');fxRing(p.x,p.y,'rgba(255,213,79,',80,560);fxBurst(p.x,p.y,'#ffd54f',22);}
 }
 function damagePlayer(n,msg){
   const p=run.player;p.hp-=n;fxHurt(n);if(msg)log(msg+'（'+n+'ダメージ）');sfx('hurt');
@@ -331,7 +334,7 @@ function enemyTurn(){
       if(aligned&&dist(p,m)>=2&&dist(p,m)<=5&&chance(d.ability==='boss'?.5:.45)){
         let dmg=Math.max(1,Math.round(d.atk*.7)-Math.floor(defPower()/2)+rnd(-1,2));
         if(shield()&&shield().marks.includes('炎よけ'))dmg=Math.ceil(dmg/2);
-        log(d.name+'の遠距離攻撃！');damagePlayer(dmg);if(!run)return;continue;
+        log(d.name+'の遠距離攻撃！');fxEnemyAttack(m);fxProjectile(m.x,m.y,p.x,p.y,d.ability==='boss'?'#ff7043':'#b388ff');damagePlayer(dmg);if(!run)return;continue;
       }
     }
     if(adjacent&&!m.stolen){monsterAttack(m);if(!run)return;continue;}
@@ -373,10 +376,11 @@ function nextStep(m,target,phase){
 }
 function monsterAttack(m){
   const d=DATA.monsters[m.id],p=run.player;
+  fxEnemyAttack(m);
   if(shield()&&shield().marks.includes('みかわし')&&chance(.25)){log(d.name+'の攻撃をかわした！');return;}
   if(chance(.08)){log(d.name+'の攻撃は外れた。');return;}
   let dmg=Math.max(1,d.atk-defPower()+rnd(-2,2));
-  log(d.name+'の攻撃！');damagePlayer(dmg);if(!run)return;
+  log(d.name+'の攻撃！');fxClaw(p.x,p.y);heroKnock.x=Math.sign(p.x-m.x)*13;heroKnock.y=Math.sign(p.y-m.y)*9;heroKnock.t0=performance.now();damagePlayer(dmg);if(!run)return;
   if(d.ability==='poison'&&chance(.35)){p.status.poison=10;log('毒を受けた！');}
   if(d.ability==='sleep'&&chance(.3)){p.status.sleep=3;log('眠らされてしまった！');}
   if(d.ability==='knockback'&&chance(.4)){
@@ -422,7 +426,7 @@ function useScroll(it){
     for(const m of run.monsters){if(m.hp<=0)continue;if(r&&!(m.x>=r.x&&m.x<r.x+r.w&&m.y>=r.y&&m.y<r.y+r.h))continue;if(!r&&dist(p,m)>3)continue;
       n++;if(it.id==='sc_confuse')m.status.confuse=8;if(it.id==='sc_sleep')m.status.sleep=8;
       if(it.id==='sc_blast'){m.hp-=rnd(18,30);if(m.hp<=0)killMonster(m);}}
-    log(def(it).name+'を読んだ！'+n+'体に効いた。');sfx('hit');
+    log(def(it).name+'を読んだ！'+n+'体に効いた。');sfx('hit');if(it.id==='sc_blast'){fxRing(p.x,p.y,'rgba(255,112,67,',170,520);fxShake(6,300);fxBurst(p.x,p.y,'#ffab91',30);}
   }
   if(it.id==='sc_enhance'){const eq=weapon()||shield();if(eq){eq.plus++;log(itemName(eq)+'になった！');}else log('装備していない…');}
   if(it.id==='sc_purify'){p.status={};for(const i of run.inventory)i.cursed=false;log('呪いと状態異常が消えた！');}
@@ -445,7 +449,7 @@ function useStaff(it){
 }
 function throwItem(it){
   if(mode!=='dungeon')return;closePanel();
-  const p=run.player,d=DIRS[p.dir];removeItem(it);sfx('throw');
+  const p=run.player,d=DIRS[p.dir];removeItem(it);sfx('throw');fxProjectile(p.x,p.y,p.x+d[0]*4,p.y+d[1]*4,'#ffe082');
   for(let i=1;i<=7;i++){
     const x=p.x+d[0]*i,y=p.y+d[1]*i,m=monsterAt(x,y);
     if(m){let dmg=def(it).kind==='weapon'?def(it).atk+it.plus+5:rnd(3,8);m.hp-=dmg;m.awake=true;log(itemName(it)+'が'+DATA.monsters[m.id].name+'に当たった！'+dmg+'ダメージ');if(m.hp<=0)killMonster(m);endTurn();return;}
@@ -459,49 +463,163 @@ function dropItem(it){
   run.items.push({x:run.player.x,y:run.player.y,item:it});log(itemName(it)+'を置いた。');endTurn();
 }
 
-// ---------- パネル／メニュー ----------
-function openPanel(title,html){$('panel-title').textContent=title;$('panel-body').innerHTML=html;$('overlay').hidden=false;}
-function closePanel(){$('overlay').hidden=true;}
-function itemRow(it,buttons){
-  return '<div class="row"><div>'+esc(itemName(it))+'<div class="sub">'+esc(isUnidentified(it)?'未識別':def(it).desc)+'</div></div><div>'+buttons+'</div></div>';
+// ---------- パネル／メニュー v2.2（タップで選択→アクションバー） ----------
+function openPanel(title,html,keepScroll){
+  const body=$('panel-body'),st=keepScroll?body.scrollTop:0;
+  $('panel-title').textContent=title;body.innerHTML=html;$('overlay').hidden=false;
+  paintIcons();if(keepScroll)body.scrollTop=st;
 }
-function openInventory(){
-  const list=inv();
-  let html='<p class="small">所持金 '+profile.gold+'G　持ち物 '+list.length+'/20　長押しで詳細</p>';
-  if(!list.length)html+='<p>何も持っていない。</p>';
-  html+=list.map(it=>{
-    const eq=(it.uid===(run?run.equipW:equipW)||it.uid===(run?run.equipS:equipS))?'★':'';
-    const main=def(it).kind==='weapon'||def(it).kind==='shield'?'装備/外す':def(it).kind==='pot'?'開く':'使う';
-    return '<div class="row" data-uid="'+it.uid+'"><div>'+eq+esc(itemName(it))+'<div class="sub">'+esc(isUnidentified(it)?'未識別':def(it).desc)+'</div></div>'+
-      '<div><button onclick="useItemByUid('+it.uid+')">'+main+'</button> '+
-      (mode==='dungeon'?'<button onclick="throwItemByUid('+it.uid+')">投</button> <button onclick="dropItemByUid('+it.uid+')">置</button>':'')+'</div></div>';
-  }).join('');
-  openPanel('持ち物',html);
-  // 長押しで詳細
-  document.querySelectorAll('#panel-body .row').forEach(row=>{
-    let timer=null;
-    row.addEventListener('touchstart',()=>{timer=setTimeout(()=>{const it=inv().find(i=>i.uid==row.dataset.uid);if(it)alert(itemName(it)+'\n'+(isUnidentified(it)?'未識別。使うか識別すると分かる。':def(it).desc));},550);},{passive:true});
-    row.addEventListener('touchend',()=>clearTimeout(timer));
+function closePanel(){$('overlay').hidden=true;}
+function iconHTML(sheet,idx,glyph){
+  if(sheet)return '<span class="icon"><canvas width="96" height="96" data-sheet="'+sheet+'" data-idx="'+idx+'"></canvas></span>';
+  return '<span class="icon"><span class="glyph">'+(glyph||'◆')+'</span></span>';
+}
+function paintIcons(){
+  document.querySelectorAll('#panel-body canvas[data-sheet]').forEach(c=>{
+    const im=IMG[c.dataset.sheet];if(!im||!im.complete||!im.naturalWidth)return;
+    const idx=+c.dataset.idx,g=c.getContext('2d');
+    g.clearRect(0,0,96,96);g.imageSmoothingEnabled=true;
+    g.drawImage(im,(idx%4)*256,Math.floor(idx/4)*256,256,256,0,0,96,96);
   });
+}
+const KIND_ORDER={weapon:0,shield:1,scroll:2,staff:3,pot:4,herb:5,food:6};
+const KIND_LABEL={weapon:'武器',shield:'盾',scroll:'巻物',staff:'杖',pot:'壺',herb:'薬草',food:'食料'};
+function isEquipped(it){return it.uid===(run?run.equipW:equipW)||it.uid===(run?run.equipS:equipS);}
+function itemSub(it){
+  const d=def(it);
+  if(isUnidentified(it))return '未識別 ― 使うか識別すると分かる';
+  const parts=[];
+  if(d.kind==='weapon')parts.push('攻撃 '+(d.atk+it.plus));
+  if(d.kind==='shield')parts.push('守備 '+(d.def+it.plus));
+  if(it.marks&&it.marks.length)parts.push('印：'+it.marks.join('・'));
+  if(d.kind==='staff')parts.push('残り '+it.charges+'回');
+  if(d.kind==='pot')parts.push('中身 '+(it.contents?it.contents.length:0)+'/'+d.cap);
+  if(!parts.length)parts.push(d.desc);
+  return parts.join('　');
+}
+function itemBadges(it){
+  let b='';
+  if(isEquipped(it))b+='<span class="badge eq">装備中</span>';
+  if(isUnidentified(it))b+='<span class="badge unk">未識別</span>';
+  if(it.cursed)b+='<span class="badge curse">呪い</span>';
+  return b;
+}
+// 同種の消耗品をまとめる（個数表示）
+function groupItems(list){
+  const map=new Map(),out=[];
+  for(const it of list){
+    const d=def(it),stackable=['herb','food','scroll'].includes(d.kind);
+    const key=stackable?(isUnidentified(it)?'u:'+itemName(it):it.id+':'+it.plus):'u'+it.uid;
+    if(stackable&&map.has(key)){map.get(key).count++;}
+    else{const e={it,count:1};if(stackable)map.set(key,e);out.push(e);}
+  }
+  out.sort((a,b)=>{
+    const ka=KIND_ORDER[def(a.it).kind],kb=KIND_ORDER[def(b.it).kind];
+    if(ka!==kb)return ka-kb;
+    const ea=isEquipped(a.it)?0:1,eb=isEquipped(b.it)?0:1;
+    if(ea!==eb)return ea-eb;
+    return itemName(a.it).localeCompare(itemName(b.it),'ja');
+  });
+  return out;
+}
+function itemEntryHTML(e,selected,onclick,right){
+  const it=e.it,[sheet,idx]=itemSprite(it);
+  return '<button class="item'+(selected?' selected':'')+'" onclick="'+onclick+'">'+
+    iconHTML(sheet,idx)+
+    '<span class="main"><span class="name">'+esc(itemName(it))+itemBadges(it)+'</span>'+
+    '<span class="sub" style="display:block">'+esc(itemSub(it))+'</span></span>'+
+    (e.count>1?'<span class="count">×'+e.count+'</span>':'')+
+    (right?'<span class="right">'+right+'</span>':'')+'</button>';
+}
+function groupedListHTML(entries,selUid,onclickFn,rightFn){
+  let html='',lastKind=null;
+  for(const e of entries){
+    const k=def(e.it).kind;
+    if(k!==lastKind){html+='<h3>'+KIND_LABEL[k]+'</h3>';lastKind=k;}
+    html+=itemEntryHTML(e,e.it.uid===selUid,onclickFn(e),rightFn?rightFn(e):'');
+  }
+  return '<div class="item-list">'+html+'</div>';
+}
+function actionBarHTML(it,buttons,forceDesc){
+  if(!it)return '';
+  return '<div class="action-bar"><div class="sel-name">'+esc(itemName(it))+itemBadges(it)+'</div>'+
+    '<div class="sel-desc">'+esc(isUnidentified(it)&&!forceDesc?'未識別。使うか、識別の巻物・壺で正体が分かる。':def(it).desc)+'</div>'+
+    '<div class="action-row">'+buttons+'</div></div>';
+}
+function chipsHTML(){
+  const p=P();
+  return '<div class="chips">'+
+    '<span class="chip"><span class="dot" style="background:#57c785"></span>HP <b>'+p.hp+'/'+p.maxhp+'</b></span>'+
+    '<span class="chip"><span class="dot" style="background:#f0a832"></span>満腹度 <b>'+p.food+'</b></span>'+
+    '<span class="chip">所持金 <b>'+profile.gold+'G</b></span>'+
+    '<span class="chip">持ち物 <b>'+inv().length+'/20</b></span></div>';
+}
+let invSelUid=null;
+function openInventory(selUid){
+  const list=inv(),entries=groupItems(list);
+  if(selUid!==undefined)invSelUid=selUid;
+  let sel=entries.find(e=>e.it.uid===invSelUid);
+  if(!sel){sel=entries.find(e=>isEquipped(e.it))||entries[0];invSelUid=sel?sel.it.uid:null;}
+  let html=chipsHTML();
+  if(!entries.length)html+='<div class="empty">何も持っていない。</div>';
+  else html+=groupedListHTML(entries,invSelUid,e=>'openInventory('+e.it.uid+')');
+  if(sel){
+    const it=sel.it,d=def(it);
+    const mainLabel=(d.kind==='weapon'||d.kind==='shield')?(isEquipped(it)?'外す':'装備する')
+      :d.kind==='pot'?'開く':d.kind==='food'?'食べる':d.kind==='scroll'?'読む':d.kind==='staff'?'振る':'使う';
+    let btns='<button class="btn-primary" onclick="useItemByUid('+it.uid+')">'+mainLabel+'</button>';
+    if(mode==='dungeon')btns+='<button class="btn-ghost" onclick="throwItemByUid('+it.uid+')">投げる</button>'+
+      '<button class="btn-danger-ghost" onclick="dropItemByUid('+it.uid+')">置く</button>';
+    html+=actionBarHTML(it,btns);
+  }
+  openPanel('持ち物',html,selUid!==undefined);
 }
 function byUid(uid){return inv().find(i=>i.uid===uid)}
 function useItemByUid(uid){const it=byUid(uid);if(it)useItem(it);}
 function throwItemByUid(uid){const it=byUid(uid);if(it)throwItem(it);}
 function dropItemByUid(uid){const it=byUid(uid);if(it)dropItem(it);}
-function openIdentifyMenu(){
+let identifySelUid=null;
+function openIdentifyMenu(selUid){
   const cands=run.inventory.filter(isUnidentified);
   if(!cands.length){log('未識別の品がなかった…');endTurn();return;}
-  openPanel('識別する品を選ぶ',cands.map(it=>itemRow(it,'<button onclick="identifyByUid('+it.uid+')">識別</button>')).join(''));
+  if(selUid!==undefined)identifySelUid=selUid;
+  let sel=cands.find(i=>i.uid===identifySelUid)||cands[0];identifySelUid=sel.uid;
+  const entries=groupItems(cands);
+  let html='<p class="small">識別する品を選んでください。</p>'+
+    groupedListHTML(entries,identifySelUid,e=>'openIdentifyMenu('+e.it.uid+')')+
+    actionBarHTML(sel,'<button class="btn-primary" onclick="identifyByUid('+sel.uid+')">識別する</button>');
+  openPanel('識別する',html,selUid!==undefined);
 }
 function identifyByUid(uid){const it=byUid(uid);closePanel();if(it)identify(it);endTurn();}
-function openPot(pot){
+let potSelKey=null;
+function openPot(pot,selKey){
   identify(pot);
-  let html='<p>'+esc(def(pot).desc)+'</p><h3>中身 '+pot.contents.length+'/'+def(pot).cap+'</h3>';
-  html+=pot.contents.map((it,i)=>itemRow(it,'<button onclick="takeFromPot('+pot.uid+','+i+')">出す</button>')).join('')||'<p class="small">空っぽ</p>';
-  html+='<h3>入れる</h3>';
-  html+=inv().filter(i=>i!==pot).map(it=>itemRow(it,'<button onclick="putInPot('+pot.uid+','+it.uid+')">入れる</button>')).join('')||'<p class="small">入れられる物がない</p>';
-  openPanel(itemName(pot),html);
+  if(selKey!==undefined)potSelKey=selKey;
+  const contents=pot.contents.map((it,i)=>({it,count:1,key:'c:'+i}));
+  const insert=groupItems(inv().filter(i=>i!==pot));
+  const allKeys=[...contents.map(e=>e.key),...insert.map(e=>'i:'+e.it.uid)];
+  if(!allKeys.includes(potSelKey))potSelKey=allKeys[0]||null;
+  let html='<p class="small">'+esc(def(pot).desc)+'　中身 '+pot.contents.length+'/'+def(pot).cap+'</p>';
+  html+='<h3>中身</h3>'+(contents.length?'<div class="item-list">'+contents.map(e=>
+    itemEntryHTML(e,potSelKey===e.key,"openPotByUid("+pot.uid+",'"+e.key+"')")).join('')+'</div>'
+    :'<div class="empty">空っぽ</div>');
+  html+='<h3>入れる</h3>'+(insert.length?groupedListHTML(insert,
+      potSelKey&&potSelKey.startsWith('i:')?+potSelKey.slice(2):-1,
+      e=>"openPotByUid("+pot.uid+",'i:"+e.it.uid+"')")
+    :'<div class="empty">入れられる物がない</div>');
+  let selIt=null,btns='';
+  if(potSelKey&&potSelKey.startsWith('c:')){
+    const idx=+potSelKey.slice(2);selIt=pot.contents[idx];
+    btns='<button class="btn-primary" onclick="takeFromPot('+pot.uid+','+idx+')">壺から出す</button>';
+  }else if(potSelKey&&potSelKey.startsWith('i:')){
+    selIt=byUid(+potSelKey.slice(2));
+    if(selIt)btns='<button class="btn-primary" onclick="putInPot('+pot.uid+','+selIt.uid+')" '+
+      (pot.contents.length>=def(pot).cap?'disabled':'')+'>壺に入れる</button>';
+  }
+  if(selIt)html+=actionBarHTML(selIt,btns);
+  openPanel(itemName(pot),html,selKey!==undefined);
 }
+function openPotByUid(potUid,selKey){const pot=byUid(potUid);if(pot)openPot(pot,selKey);}
 function putInPot(potUid,itUid){
   const pot=byUid(potUid),it=byUid(itUid);if(!pot||!it)return;
   if(pot.contents.length>=def(pot).cap){log('壺がいっぱいだ。');return;}
@@ -514,99 +632,199 @@ function putInPot(potUid,itUid){
       synthesize(a,b);pot.contents=[a];log('合成成功！'+itemName(a)+'になった。');sfx('level');
     }else log('合成できなかった…同じ種類の装備を2つ入れよう。');
   }
-  if(run)saveRun();openPot(pot);update();
+  if(run)saveRun();potSelKey=null;openPot(pot);update();
 }
 function takeFromPot(potUid,idx){
   const pot=byUid(potUid);if(!pot)return;
   if(inv().length>=20){log('持ち物がいっぱいだ。');return;}
   const it=pot.contents.splice(idx,1)[0];inv().push(it);log(itemName(it)+'を壺から出した。');
-  if(run)saveRun();openPot(pot);update();
+  if(run)saveRun();potSelKey=null;openPot(pot);update();
 }
 function synthesize(base,material){
   base.plus+=1+Math.floor(material.plus/2);
   for(const mk of material.marks)if(!base.marks.includes(mk)&&base.marks.length<3)base.marks.push(mk);
   return base;
 }
+function menuItemHTML(icon,title,sub,onclick,cls,disabled){
+  return '<button class="menu-item '+(cls||'')+'" onclick="'+onclick+'" '+(disabled?'disabled':'')+'>'+
+    '<span class="mi-icon">'+icon+'</span><span class="mi-main">'+title+
+    (sub?'<span class="mi-sub">'+sub+'</span>':'')+'</span><span class="chev">›</span></button>';
+}
 function openMenu(){
   if(mode==='village'){openVillageMenu();return;}
-  openPanel('メニュー',
-    '<button class="bigbtn" onclick="closePanel();openInventory()">持ち物</button>'+
-    '<button class="bigbtn" onclick="openEncyclopedia()">図鑑</button>'+
-    '<button class="bigbtn" onclick="openHelp()">遊び方</button>'+
-    '<button class="bigbtn" onclick="giveUp()">あきらめて村へ戻る（持ち物は失う）</button>');
+  openPanel('メニュー',chipsHTML()+'<div class="menu-list">'+
+    menuItemHTML('●','持ち物',inv().length+'/20','closePanel();openInventory()')+
+    menuItemHTML('★','図鑑','モンスター・アイテム','openEncyclopedia()')+
+    menuItemHTML('？','遊び方','','openHelp()')+
+    menuItemHTML('▲','あきらめて村へ戻る','持ち物は失う','giveUp()')+
+    '</div>');
 }
 function giveUp(){closePanel();if(run)endRun('death');}
 function openHelp(){
   openPanel('遊び方','<p>会社帰り、駅の地下通路から迷宮に迷い込んだサラリーマン。地下30階の'+DATA.treasure+'を持ち帰れば帰れる。</p>'+
   '<h3>操作</h3><p>スティック：なぞって8方向移動（短く倒すと1歩、倒し続けると連続移動）／タップ：その方向へ移動・攻撃／長押し：調べる<br>攻撃・待つ・向き変更ボタンも使える。「向き」を押してからスティックを倒すと、向きだけ変えられる。キーボードは矢印＋QWEADZXC、Space待機、Enter階段、I持ち物。</p>'+
+  '<h3>持ち物</h3><p>アイテムをタップで選ぶと、下に「装備する／使う／投げる／置く」が出る。</p>'+
   '<h3>ルール</h3><p>1歩ごとに敵も動く。満腹度が0になるとHPが減るのでお弁当を食べよう。巻物・壺・杖は未識別。倒れると持ち物は失うが、村の倉庫に預けた品は残る。装備は合成屋や合成の壺で強くできる（印は最大3つ）。</p>'+
   '<h3>やり込み</h3><p>クリアすると果てなし迷宮（99階・持ち込み不可）が解放される。図鑑コンプリートも目指そう。</p>');
 }
 function openEncyclopedia(){
-  let html='<h3>モンスター図鑑</h3>';
+  let html='<h3>モンスター図鑑</h3><div class="dex-grid">';
   html+=Object.keys(DATA.monsters).map(id=>{const m=DATA.monsters[id],seen=profile.seen[id];
-    return '<div class="row"><div>'+(seen?esc(m.name):'？？？')+'<div class="sub">'+(seen?esc(m.desc)+'　討伐 '+(profile.killed[id]||0):'まだ見ていない')+'</div></div></div>';}).join('');
-  html+='<h3>アイテム図鑑</h3>';
-  html+=Object.keys(DATA.items).filter(id=>id!=='treasure').map(id=>{const d=DATA.items[id],known=profile.identified[id]||(d.kind!=='scroll'&&d.kind!=='pot'&&d.kind!=='staff');
-    return '<div class="row"><div>'+(known?esc(d.name):'？？？')+'<div class="sub">'+(known?esc(d.desc):'未識別')+'</div></div></div>';}).join('');
+    const[sheet,idx]=MON_SPRITE[id];
+    return '<div class="dex-card'+(seen?'':' unknown')+'">'+
+      '<span class="icon"><canvas width="96" height="96" data-sheet="'+sheet+'" data-idx="'+idx+'"'+(seen?'':' style="filter:brightness(0);opacity:.45"')+'></canvas></span>'+
+      '<span><span class="name">'+(seen?esc(m.name):'？？？')+'</span>'+
+      '<span class="sub" style="display:block">'+(seen?esc(m.desc)+'　討伐 '+(profile.killed[id]||0):'まだ見ていない')+'</span></span></div>';}).join('');
+  html+='</div><h3>アイテム図鑑</h3><div class="dex-grid">';
+  html+=Object.keys(DATA.items).filter(id=>id!=='treasure').map(id=>{const d=DATA.items[id],
+    known=profile.identified[id]||(d.kind!=='scroll'&&d.kind!=='pot'&&d.kind!=='staff');
+    const[sheet,idx]=itemSprite({id});
+    return '<div class="dex-card'+(known?'':' unknown')+'">'+
+      '<span class="icon"><canvas width="96" height="96" data-sheet="'+sheet+'" data-idx="'+idx+'"'+(known?'':' style="filter:brightness(0);opacity:.45"')+'></canvas></span>'+
+      '<span><span class="name">'+(known?esc(d.name):'？？？')+'</span>'+
+      '<span class="sub" style="display:block">'+(known?esc(d.desc):'未識別')+'</span></span></div>';}).join('');
+  html+='</div>';
   openPanel('図鑑',html);
 }
 
 // ---------- 村 ----------
 function openVillageMenu(){
   openPanel(DATA.village,
-    '<p>所持金 '+profile.gold+'G　挑戦'+profile.runs+'回　最高到達'+profile.best+'階'+(profile.cleared?'　★クリア済み':'')+(profile.deepCleared?'　★99階踏破':'')+'</p>'+
-    '<button class="bigbtn gold" onclick="startRun(\'main\')">地下迷宮へ潜る（30階）</button>'+
-    (profile.cleared?'<button class="bigbtn gold" onclick="confirmDeep()">果てなし迷宮へ（99階・持ち込み不可）</button>':'<button class="bigbtn" disabled>果てなし迷宮（クリア後に解放）</button>')+
-    '<button class="bigbtn" onclick="openShop()">道具屋（店主ミオ）</button>'+
-    '<button class="bigbtn" onclick="openWarehouse()">倉庫（預かり係タク）</button>'+
-    '<button class="bigbtn" onclick="openSynthesis()">合成屋（鍛冶師ゴロウ）</button>'+
-    '<button class="bigbtn" onclick="closePanel();openInventory()">持ち物</button>'+
-    '<button class="bigbtn" onclick="openEncyclopedia()">図鑑</button>'+
-    '<button class="bigbtn" onclick="openHelp()">遊び方</button>');
+    '<div class="chips"><span class="chip">所持金 <b>'+profile.gold+'G</b></span>'+
+    '<span class="chip">挑戦 <b>'+profile.runs+'回</b></span>'+
+    '<span class="chip">最高到達 <b>'+profile.best+'階</b></span>'+
+    (profile.cleared?'<span class="chip">★ クリア済み</span>':'')+
+    (profile.deepCleared?'<span class="chip">★ 99階踏破</span>':'')+'</div>'+
+    '<div class="menu-list">'+
+    menuItemHTML('▶','地下迷宮へ潜る','30階・'+DATA.treasure+'を持ち帰ろう',"startRun('main')",'primary')+
+    (profile.cleared
+      ?menuItemHTML('▶','果てなし迷宮へ','99階・持ち込み不可','confirmDeep()','primary')
+      :menuItemHTML('▶','果てなし迷宮','クリア後に解放','','',true))+
+    menuItemHTML('◆','道具屋','店主ミオ','openShop()')+
+    menuItemHTML('■','倉庫','預かり係タク・倒れても残る','openWarehouse()')+
+    menuItemHTML('▲','合成屋','鍛冶師ゴロウ・500G','openSynthesis()')+
+    menuItemHTML('●','持ち物',inventory.length+'/20','closePanel();openInventory()')+
+    menuItemHTML('★','図鑑','','openEncyclopedia()')+
+    menuItemHTML('？','遊び方','','openHelp()')+
+    '</div>');
 }
-function confirmDeep(){openPanel('果てなし迷宮','<p>99階・持ち込み不可。現在の持ち物は倉庫に預けてから潜る。倒れれば迷宮で得た物は失う。</p><button class="bigbtn gold" onclick="startRun(\'deep\')">潜る</button><button class="bigbtn" onclick="openVillageMenu()">やめる</button>');}
+function confirmDeep(){
+  openPanel('果てなし迷宮','<p>99階・持ち込み不可。現在の持ち物は倉庫に預けてから潜る。倒れれば迷宮で得た物は失う。</p>'+
+    '<div class="menu-list">'+
+    menuItemHTML('▶','潜る','',"startRun('deep')",'primary')+
+    menuItemHTML('◀','やめる','','openVillageMenu()')+'</div>');
+}
 const SHOP_STOCK=['herb','herb_big','herb_antidote','bento','bento_deluxe','w_wood','s_wood','w_iron','s_iron','w_knight','s_knight','sc_identify','sc_escape','sc_enhance','pot_storage','pot_synth','st_knock','st_sleep'];
-function openShop(){
-  let html='<p>「いらっしゃい！」所持金 '+profile.gold+'G</p><h3>買う</h3>';
-  html+=SHOP_STOCK.map(id=>{const d=DATA.items[id];return '<div class="row"><div>'+esc(d.name)+'<div class="sub">'+esc(d.desc)+'</div></div><button onclick="buyItem(\''+id+'\')" '+(profile.gold<d.price?'disabled':'')+'>'+d.price+'G</button></div>';}).join('');
-  html+='<h3>売る</h3>'+(inventory.map(it=>itemRow(it,'<button onclick="sellItem('+it.uid+')">'+Math.floor(itemPrice(it)/2)+'G</button>')).join('')||'<p class="small">売る物がない</p>');
-  openPanel('道具屋',html);
+let shopTab='buy',shopSelKey=null;
+function openShop(tab,selKey){
+  if(tab)shopTab=tab;
+  if(selKey!==undefined)shopSelKey=selKey;
+  let html='<p class="small">店主ミオ「いらっしゃい！」</p>'+chipsHTML()+
+    '<div class="tabs"><button class="'+(shopTab==='buy'?'on':'')+'" onclick="openShop(\'buy\',null)">買う</button>'+
+    '<button class="'+(shopTab==='sell'?'on':'')+'" onclick="openShop(\'sell\',null)">売る</button></div>';
+  if(shopTab==='buy'){
+    const entries=SHOP_STOCK.map(id=>({it:{id,uid:'shop:'+id,plus:0,marks:DATA.items[id].mark?[DATA.items[id].mark]:[],charges:DATA.items[id].charges||0,contents:[]},count:1})).sort((a,b)=>KIND_ORDER[def(a.it).kind]-KIND_ORDER[def(b.it).kind]);
+    if(!entries.some(e=>e.it.uid===shopSelKey))shopSelKey=entries[0].it.uid;
+    html+=groupedListHTML(entries,shopSelKey,e=>"openShop(null,'"+e.it.uid+"')",
+      e=>DATA.items[e.it.id].price+'G');
+    const selId=shopSelKey.slice(5),d=DATA.items[selId];
+    const fake={id:selId,uid:0,plus:0,marks:d.mark?[d.mark]:[],charges:d.charges||0,contents:[]};
+    html+=actionBarHTML(fake,'<button class="btn-primary" onclick="buyItem(\''+selId+'\')" '+
+      (profile.gold<d.price||inventory.length>=20?'disabled':'')+'>購入する　'+d.price+'G</button>',true);
+  }else{
+    const entries=groupItems(inventory);
+    if(!entries.length)html+='<div class="empty">売る物がない。</div>';
+    else{
+      if(!entries.some(e=>e.it.uid===shopSelKey))shopSelKey=entries[0].it.uid;
+      html+=groupedListHTML(entries,shopSelKey,e=>'openShop(null,'+e.it.uid+')',
+        e=>Math.floor(itemPrice(e.it)/2)+'G');
+      const sel=entries.find(e=>e.it.uid===shopSelKey).it;
+      html+=actionBarHTML(sel,'<button class="btn-primary" onclick="sellItem('+sel.uid+')">売却する　'+
+        Math.floor(itemPrice(sel)/2)+'G</button>');
+    }
+  }
+  openPanel('道具屋',html,selKey!==undefined);
 }
 function buyItem(id){const d=DATA.items[id];if(profile.gold<d.price||inventory.length>=20){log(inventory.length>=20?'持ち物がいっぱいだ。':'お金が足りない。');return;}
   profile.gold-=d.price;inventory.push(makeItem(id));identify({id:id},true);sfx('buy');saveProfile();openShop();update();}
 function sellItem(uid){const it=inventory.find(i=>i.uid===uid);if(!it)return;profile.gold+=Math.floor(itemPrice(it)/2);
-  if(equipW===uid)equipW=null;if(equipS===uid)equipS=null;inventory=inventory.filter(i=>i!==it);sfx('buy');saveProfile();openShop();update();}
-function openWarehouse(){
-  let html='<p>倉庫 '+profile.warehouse.length+'/30　預けた品は倒れても残る。</p><h3>預ける</h3>';
-  html+=inventory.map(it=>itemRow(it,'<button onclick="depositItem('+it.uid+')">預ける</button>')).join('')||'<p class="small">持ち物なし</p>';
-  html+='<h3>引き出す</h3>'+(profile.warehouse.map((it,i)=>itemRow(it,'<button onclick="withdrawItem('+i+')">出す</button>')).join('')||'<p class="small">倉庫は空</p>');
-  openPanel('倉庫',html);
+  if(equipW===uid)equipW=null;if(equipS===uid)equipS=null;inventory=inventory.filter(i=>i!==it);sfx('buy');saveProfile();shopSelKey=null;openShop();update();}
+let whTab='deposit',whSelKey=null;
+function openWarehouse(tab,selKey){
+  if(tab)whTab=tab;
+  if(selKey!==undefined)whSelKey=selKey;
+  let html='<p class="small">預かり係タク「預けた品は、倒れても無事だよ」　倉庫 '+profile.warehouse.length+'/30</p>'+chipsHTML()+
+    '<div class="tabs"><button class="'+(whTab==='deposit'?'on':'')+'" onclick="openWarehouse(\'deposit\',null)">預ける</button>'+
+    '<button class="'+(whTab==='withdraw'?'on':'')+'" onclick="openWarehouse(\'withdraw\',null)">引き出す</button></div>';
+  if(whTab==='deposit'){
+    const entries=groupItems(inventory);
+    if(!entries.length)html+='<div class="empty">持ち物がない。</div>';
+    else{
+      if(!entries.some(e=>e.it.uid===whSelKey))whSelKey=entries[0].it.uid;
+      html+=groupedListHTML(entries,whSelKey,e=>'openWarehouse(null,'+e.it.uid+')');
+      const sel=entries.find(e=>e.it.uid===whSelKey).it;
+      html+=actionBarHTML(sel,'<button class="btn-primary" onclick="depositItem('+sel.uid+')" '+
+        (profile.warehouse.length>=30?'disabled':'')+'>倉庫に預ける</button>');
+    }
+  }else{
+    const entries=profile.warehouse.map((it,i)=>({it,count:1,idx:i}));
+    entries.sort((a,b)=>KIND_ORDER[def(a.it).kind]-KIND_ORDER[def(b.it).kind]);
+    if(!entries.length)html+='<div class="empty">倉庫は空っぽ。</div>';
+    else{
+      if(!entries.some(e=>e.idx===whSelKey))whSelKey=entries[0].idx;
+      html+='<div class="item-list">'+entries.map(e=>
+        itemEntryHTML(e,e.idx===whSelKey,'openWarehouse(null,'+e.idx+')')).join('')+'</div>';
+      const sel=entries.find(e=>e.idx===whSelKey);
+      html+=actionBarHTML(sel.it,'<button class="btn-primary" onclick="withdrawItem('+sel.idx+')" '+
+        (inventory.length>=20?'disabled':'')+'>引き出す</button>');
+    }
+  }
+  openPanel('倉庫',html,selKey!==undefined);
 }
 function depositItem(uid){if(profile.warehouse.length>=30){log('倉庫がいっぱいだ。');return;}const it=inventory.find(i=>i.uid===uid);if(!it)return;
-  if(equipW===uid)equipW=null;if(equipS===uid)equipS=null;inventory=inventory.filter(i=>i!==it);profile.warehouse.push(it);saveProfile();openWarehouse();update();}
-function withdrawItem(idx){if(inventory.length>=20){log('持ち物がいっぱいだ。');return;}inventory.push(profile.warehouse.splice(idx,1)[0]);saveProfile();openWarehouse();update();}
-let synthBaseUid=null;
-function openSynthesis(){
+  if(equipW===uid)equipW=null;if(equipS===uid)equipS=null;inventory=inventory.filter(i=>i!==it);profile.warehouse.push(it);saveProfile();whSelKey=null;openWarehouse();update();}
+function withdrawItem(idx){if(inventory.length>=20){log('持ち物がいっぱいだ。');return;}inventory.push(profile.warehouse.splice(idx,1)[0]);saveProfile();whSelKey=null;openWarehouse();update();}
+let synthBaseUid=null,synthSelUid=null;
+function openSynthesis(selUid){
+  if(selUid!==undefined)synthSelUid=selUid;
   const equips=inventory.filter(i=>def(i).kind==='weapon'||def(i).kind==='shield');
-  let html='<p>「同じ種類の装備を2つ持ってきな。500Gで合成してやる。印は最大3つまで移るぜ」所持金 '+profile.gold+'G</p>';
+  let html='<p class="small">鍛冶師ゴロウ「同じ種類の装備を2つ持ってきな。500Gで合成してやる。印は最大3つまで移るぜ」</p>'+chipsHTML();
   if(synthBaseUid===null){
-    html+='<h3>土台を選ぶ</h3>'+(equips.map(it=>itemRow(it,'<button onclick="synthBaseUid='+it.uid+';openSynthesis()">土台</button>')).join('')||'<p>装備がない。</p>');
+    html+='<h3>土台を選ぶ</h3>';
+    if(!equips.length)html+='<div class="empty">装備がない。</div>';
+    else{
+      const entries=groupItems(equips);
+      if(!entries.some(e=>e.it.uid===synthSelUid))synthSelUid=entries[0].it.uid;
+      html+=groupedListHTML(entries,synthSelUid,e=>'openSynthesis('+e.it.uid+')');
+      const sel=entries.find(e=>e.it.uid===synthSelUid).it;
+      html+=actionBarHTML(sel,'<button class="btn-primary" onclick="synthBaseUid='+sel.uid+';synthSelUid=null;openSynthesis()">土台にする</button>');
+    }
   }else{
     const base=inventory.find(i=>i.uid===synthBaseUid);
     if(!base){synthBaseUid=null;openSynthesis();return;}
-    html+='<p>土台：'+esc(itemName(base))+'</p><h3>素材を選ぶ（同じ種類）</h3>';
-    html+=equips.filter(i=>i!==base&&def(i).kind===def(base).kind).map(it=>itemRow(it,'<button onclick="doSynthesize('+it.uid+')" '+(profile.gold<500?'disabled':'')+'>合成 500G</button>')).join('')||'<p>素材がない。</p>';
-    html+='<button class="bigbtn" onclick="synthBaseUid=null;openSynthesis()">選び直す</button>';
+    const mats=equips.filter(i=>i!==base&&def(i).kind===def(base).kind);
+    html+='<div class="chips"><span class="chip">土台 <b>'+esc(itemName(base))+'</b></span></div><h3>素材を選ぶ（同じ種類）</h3>';
+    if(!mats.length)html+='<div class="empty">素材がない。</div>';
+    else{
+      const entries=groupItems(mats);
+      if(!entries.some(e=>e.it.uid===synthSelUid))synthSelUid=entries[0].it.uid;
+      html+=groupedListHTML(entries,synthSelUid,e=>'openSynthesis('+e.it.uid+')');
+      const sel=entries.find(e=>e.it.uid===synthSelUid).it;
+      html+=actionBarHTML(sel,'<button class="btn-primary" onclick="doSynthesize('+sel.uid+')" '+
+        (profile.gold<500?'disabled':'')+'>合成する　500G</button>'+
+        '<button class="btn-ghost" onclick="synthBaseUid=null;synthSelUid=null;openSynthesis()">選び直す</button>');
+    }
+    if(!mats.length)html+='<div class="menu-list" style="margin-top:10px">'+
+      menuItemHTML('◀','選び直す','','synthBaseUid=null;synthSelUid=null;openSynthesis()')+'</div>';
   }
-  openPanel('合成屋',html);
+  openPanel('合成屋',html,selUid!==undefined);
 }
 function doSynthesize(matUid){
   const base=inventory.find(i=>i.uid===synthBaseUid),mat=inventory.find(i=>i.uid===matUid);
   if(!base||!mat||profile.gold<500)return;
   profile.gold-=500;synthesize(base,mat);
   if(equipW===matUid)equipW=null;if(equipS===matUid)equipS=null;
-  inventory=inventory.filter(i=>i!==mat);synthBaseUid=null;sfx('level');
+  inventory=inventory.filter(i=>i!==mat);synthBaseUid=null;synthSelUid=null;sfx('level');
   log('合成成功！'+itemName(base)+'になった。');saveProfile();openSynthesis();update();
 }
 function useStairs(){
@@ -619,9 +837,9 @@ function useStairs(){
   }else log('階段の上にいない。');
 }
 
-// ---------- 描画 v2.1（オリジナル生成スプライト＋手描き風タイル） ----------
+// ---------- 描画 v2.2（大きなマス・歩行モーション・戦闘エフェクト） ----------
 const IMG={};
-for(const k of['hero','monsters_a','monsters_b','items']){const im=new Image();im.src=(window.SPRITE_DATA&&window.SPRITE_DATA[k])||('img/v2/'+k+'.webp');im.onload=()=>draw();IMG[k]=im;}
+for(const k of['hero','monsters_a','monsters_b','items']){const im=new Image();im.src=(window.SPRITE_DATA&&window.SPRITE_DATA[k])||('img/v2/'+k+'.webp');im.onload=()=>{draw();if(!$('overlay').hidden)paintIcons();};IMG[k]=im;}
 const MON_SPRITE={slime:['monsters_a',0],rat:['monsters_a',1],bat:['monsters_a',2],goblin:['monsters_a',3],mushroom:['monsters_a',4],thief:['monsters_a',5],skeleton:['monsters_a',6],orc:['monsters_a',7],mimic:['monsters_a',8],mage:['monsters_a',9],sleeper:['monsters_a',10],splitter:['monsters_a',11],ogre:['monsters_b',0],gargoyle:['monsters_b',1],dullahan:['monsters_b',2],ghost:['monsters_b',3],wyvern:['monsters_b',4],reaper:['monsters_b',5],dragon:['monsters_b',6]};
 const MON_SIZE={dragon:220,ogre:150,gargoyle:146,wyvern:150,reaper:140,dullahan:140,orc:130,mage:124,skeleton:124,thief:118,goblin:114,slime:104,splitter:112,rat:108,bat:118,mushroom:112,mimic:112,sleeper:112,ghost:124};
 function itemSprite(it){
@@ -631,28 +849,64 @@ function itemSprite(it){
   const k=def(it).kind;
   return['items',{weapon:0,shield:1,scroll:2,pot:3,staff:4,herb:5,food:it.id==='bento_deluxe'?7:6}[k]??0];
 }
-function drawSprite(sheet,idx,cx,bottom,size,flip){
+function drawSprite(sheet,idx,cx,bottom,size,flip,opts){
   const im=IMG[sheet];if(!im||!im.complete||!im.naturalWidth)return false;
-  const cell=256,sx=(idx%4)*cell,sy=Math.floor(idx/4)*cell;
-  ctx.save();ctx.translate(cx,bottom);if(flip)ctx.scale(-1,1);
+  const cell=256,sx=(idx%4)*cell,sy=Math.floor(idx/4)*cell,o=opts||{};
+  ctx.save();ctx.translate(cx,bottom);
+  if(o.rot)ctx.rotate(o.rot);
+  ctx.scale((flip?-1:1)*(o.sx||1),o.sy||1);
   ctx.drawImage(im,sx,sy,cell,cell,-size/2,-size,size,size);ctx.restore();return true;
 }
-function drawHeroSprite(row,frame,cx,bottom,size,flip){
+function drawHeroSprite(row,frame,cx,bottom,size,flip,opts){
   const im=IMG.hero;if(!im||!im.complete||!im.naturalWidth)return false;
-  ctx.save();ctx.translate(cx,bottom);if(flip)ctx.scale(-1,1);
+  const o=opts||{};
+  ctx.save();ctx.translate(cx,bottom);
+  if(o.rot)ctx.rotate(o.rot);
+  ctx.scale((flip?-1:1)*(o.sx||1),o.sy||1);
   ctx.drawImage(im,frame*256,row*256,256,256,-size/2,-size,size,size);ctx.restore();return true;
 }
 // --- アニメーション状態 ---
-let fx=[],lastMoveAt=0,heroAttackAt=0,heroHurtAt=0,heroRow=0;
-const dispP={x:null,y:null},dispM=new WeakMap(),hitAt=new WeakMap();
-function fxHit(m,dmg){hitAt.set(m,performance.now());heroAttackAt=performance.now();
-  fx.push({type:'slash',x:m.x,y:m.y,t0:performance.now(),dur:260});
-  fx.push({type:'num',x:m.x,y:m.y,t0:performance.now(),dur:750,text:dmg,color:'#fff176'});}
-function fxHurt(n){heroHurtAt=performance.now();if(run)fx.push({type:'num',x:run.player.x,y:run.player.y,t0:performance.now(),dur:750,text:n,color:'#ff8a80'});}
-function fxBurst(x,y,color){for(let i=0;i<16;i++)fx.push({type:'particle',x,y,t0:performance.now(),dur:520+Math.random()*320,vx:(Math.random()-.5)*2.6,vy:-Math.random()*2.2-.4,color});}
+let fx=[],lastMoveAt=0,heroAttackAt=0,heroHurtAt=0,heroRow=0,heroAttackDir=[0,1];
+let shakeT0=0,shakeDur=0,shakeMag=0;
+const heroKnock={x:0,y:0,t0:0};
+const dispP={x:null,y:null,vx:0,vy:0,phase:0,lastT:0,stepCount:0};
+const dispM=new WeakMap(),hitAt=new WeakMap(),monAnim=new WeakMap();
+function monAnimOf(m){let a=monAnim.get(m);if(!a){a={kx:0,ky:0,hitT0:0,atkT0:0,atkDx:0,atkDy:0};monAnim.set(m,a);}return a;}
+function fxShake(mag,dur){shakeMag=mag;shakeDur=dur;shakeT0=performance.now();}
+function fxRing(x,y,colorPrefix,r,dur){fx.push({type:'ring',x,y,t0:performance.now(),dur:dur||420,color:colorPrefix,r:r||80});}
+function fxBurst(x,y,color,n){for(let i=0;i<(n||16);i++)fx.push({type:'particle',x,y,t0:performance.now(),dur:520+Math.random()*340,vx:(Math.random()-.5)*3.2,vy:-Math.random()*2.6-.4,color});}
+function fxSparks(x,y,color,n){for(let i=0;i<(n||12);i++){const a=Math.random()*Math.PI*2,sp=1.6+Math.random()*2.6;
+  fx.push({type:'spark',x,y,t0:performance.now(),dur:240+Math.random()*180,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-.6,color});}}
+function fxSwing(tx,ty,hit,crit,dmg,m){
+  heroAttackAt=performance.now();
+  if(run)heroAttackDir=[Math.sign(tx-run.player.x),Math.sign(ty-run.player.y)];
+  const ang=Math.atan2(heroAttackDir[1],heroAttackDir[0]);
+  fx.push({type:'slash',x:tx,y:ty,t0:performance.now()+55,dur:300,ang,crit:!!crit});
+  if(!hit)fx.push({type:'num',x:tx,y:ty,t0:performance.now()+90,dur:620,text:'MISS',color:'#cfd8dc',small:true});
+}
+function fxHit(m,dmg,crit){
+  const now=performance.now();hitAt.set(m,now);
+  fxSwing(m.x,m.y,true,crit,dmg,m);
+  const a=monAnimOf(m),p=run.player;
+  a.kx=Math.sign(m.x-p.x)*17;a.ky=Math.sign(m.y-p.y)*12;a.hitT0=now+70;
+  fxSparks(m.x,m.y,crit?'#ffd54f':'#fff3c4',crit?22:13);
+  fxRing(m.x,m.y,crit?'rgba(255,213,79,':'rgba(255,255,255,',crit?96:62,crit?460:340);
+  if(crit)fxShake(6,280);
+  fx.push({type:'num',x:m.x,y:m.y,t0:now+70,dur:820,text:crit?dmg+'!':dmg,color:crit?'#ffd54f':'#fff176',crit:!!crit});
+}
+function fxEnemyAttack(m){
+  const a=monAnimOf(m),p=run.player;
+  a.atkT0=performance.now();a.atkDx=Math.sign(p.x-m.x);a.atkDy=Math.sign(p.y-m.y);
+}
+function fxClaw(x,y){fx.push({type:'claw',x,y,t0:performance.now()+80,dur:300});fxSparks(x,y,'#ffcdd2',9);}
+function fxProjectile(x0,y0,x1,y1,color){fx.push({type:'proj',x:x0,y:y0,x1,y1,t0:performance.now(),dur:230,color});}
+function fxHurt(n){heroHurtAt=performance.now();fxShake(3.5,200);
+  if(run)fx.push({type:'num',x:run.player.x,y:run.player.y,t0:performance.now(),dur:800,text:n,color:'#ff8a80'});}
+function fxDust(x,y){for(let i=0;i<3;i++)fx.push({type:'dust',x:x+(Math.random()-.5)*.4,y,t0:performance.now(),dur:340+Math.random()*160,
+  vx:(Math.random()-.5)*.9,vy:-.15-Math.random()*.3,r:5+Math.random()*6});}
 function hash(x,y){let h=(x*374761393+y*668265263)^0x5bf03635;h=(h^(h>>13))*1274126177;return((h^(h>>16))>>>0)/4294967295;}
 function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
-function shadow(cx,cy,w){ctx.save();ctx.fillStyle='rgba(0,0,0,.38)';ctx.beginPath();ctx.ellipse(cx,cy,w,w*.30,0,0,Math.PI*2);ctx.fill();ctx.restore();}
+function shadow(cx,cy,w,alpha){ctx.save();ctx.fillStyle='rgba(0,0,0,'+(alpha===undefined?.38:alpha)+')';ctx.beginPath();ctx.ellipse(cx,cy,w,w*.30,0,0,Math.PI*2);ctx.fill();ctx.restore();}
 const PAL={
  '洞窟':{floor:['#a07a52','#96714c','#aa845c'],grout:'#6b4f33',wallTop:'#4f3d2f',wallFace:'#3a2b20',wallDark:'#241a12',accent:'#ffb74d',prop:'#a1887f'},
  '古代遺跡':{floor:['#b3a37e','#a6956f','#bcae8a'],grout:'#7d7050',wallTop:'#9a8a66',wallFace:'#6f6248',wallDark:'#524734',accent:'#ffd54f',prop:'#8d7f5c'},
@@ -727,19 +981,41 @@ function draw(){
   if(mode==='village'||mode==='title'){drawVillage(now);return;}
   if(!run)return;
   const p=run.player,theme=themeOf(run.floor,run.type),pal=PAL[theme.name]||PAL['洞窟'];
-  // 主人公の表示位置をなめらかに追従
-  if(dispP.x===null||Math.abs(dispP.x-p.x)>2.5||Math.abs(dispP.y-p.y)>2.5){dispP.x=p.x;dispP.y=p.y;}
-  dispP.x+=(p.x-dispP.x)*.28;dispP.y+=(p.y-dispP.y)*.28;
+  // 画面シェイク＋大きなマス（ズーム）
+  const shakeT=shakeDur?(now-shakeT0)/shakeDur:1;
+  const shakeAmp=shakeT<1?shakeMag*(1-shakeT):0;
+  ctx.save();
+  ctx.translate((Math.random()-.5)*2*shakeAmp,(Math.random()-.5)*2*shakeAmp);
+  ctx.scale(ZOOM,ZOOM);
+  // 主人公の表示位置: バネ物理で加速・減速しながら追従（浮いて見えないように）
+  const dt=clamp(dispP.lastT?(now-dispP.lastT)/1000:.016,.001,.05);dispP.lastT=now;
+  if(dispP.x===null||Math.abs(dispP.x-p.x)>2.5||Math.abs(dispP.y-p.y)>2.5){
+    dispP.x=p.x;dispP.y=p.y;dispP.vx=0;dispP.vy=0;
+  }else{
+    for(let i=0;i<2;i++){const h=dt/2;
+      dispP.vx+=((p.x-dispP.x)*300-dispP.vx*32)*h;
+      dispP.vy+=((p.y-dispP.y)*300-dispP.vy*32)*h;
+      const ox=dispP.x,oy=dispP.y;
+      dispP.x+=dispP.vx*h;dispP.y+=dispP.vy*h;
+      dispP.phase+=Math.hypot(dispP.x-ox,dispP.y-oy)*2.2; // 1マスで約2歩
+    }
+    const sc=Math.floor(dispP.phase);
+    if(sc!==dispP.stepCount){dispP.stepCount=sc;
+      if(Math.hypot(dispP.vx,dispP.vy)>.8)fxDust(dispP.x,dispP.y+.42);} // 足音の土煙
+  }
   const camX=dispP.x-(VIEW-1)/2,camY=dispP.y-(VIEW-1)/2;
   const W=cv.width;
   ctx.fillStyle='#06090b';ctx.fillRect(0,0,W,W);
   const x0=Math.floor(camX)-1,x1=Math.ceil(camX)+VIEW,y0=Math.floor(camY)-1,y1=Math.ceil(camY)+VIEW;
   for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
     const sx=(x-camX)*TILE,sy=(y-camY)*TILE;
-    if(x<0||y<0||x>=MW||y>=MH){ctx.fillStyle='#04070a';ctx.fillRect(sx,sy,TILE,TILE);continue;}
+    if(x<0||y<0||x>=MW||y>=MH){ctx.fillStyle=pal.wallDark;ctx.fillRect(sx,sy,TILE,TILE);continue;}
     const vis=visible(x,y),key=x+','+y;
     if(vis)run.explored[key]=true;
-    if(!run.explored[key]){ctx.fillStyle='#05080a';ctx.fillRect(sx,sy,TILE,TILE);continue;}
+    if(!run.explored[key]){ctx.fillStyle=pal.wallDark;ctx.fillRect(sx,sy,TILE,TILE);
+      const hh=hash(x*3,y*5);ctx.fillStyle='rgba(255,255,255,.045)';
+      ctx.beginPath();ctx.ellipse(sx+14+hh*44,sy+16+hash(y,x)*40,7+hh*9,4+hh*5,hh*3,0,Math.PI*2);ctx.fill();
+      ctx.strokeStyle='rgba(0,0,0,.4)';ctx.lineWidth=2;ctx.strokeRect(sx+1,sy+1,TILE-2,TILE-2);continue;}
     const t=run.grid[y][x];
     if(t===0)drawWallTile(sx,sy,x,y,pal,y+1<MH&&run.grid[y+1][x]>0,now);
     else{
@@ -803,19 +1079,50 @@ function draw(){
       const[sheet,idx]=itemSprite(e.fi.item);
       drawSprite(sheet,idx,s.x,s.y+28+bob,e.fi.item.id==='treasure'?112:80);
     }else if(e.kind==='mon'){
-      const m=e.m;
-      let d=dispM.get(m);if(!d||Math.abs(d.x-m.x)>2.5||Math.abs(d.y-m.y)>2.5){d={x:m.x,y:m.y};dispM.set(m,d);}
-      d.x+=(m.x-d.x)*.24;d.y+=(m.y-d.y)*.24;
+      const m=e.m,shape=DATA.monsters[m.id].shape;
+      let d=dispM.get(m);
+      if(!d||Math.abs(d.x-m.x)>2.5||Math.abs(d.y-m.y)>2.5){d={x:m.x,y:m.y,vx:0,vy:0,phase:Math.random()*4};dispM.set(m,d);}
+      else{
+        for(let i=0;i<2;i++){const h=dt/2;
+          d.vx+=((m.x-d.x)*260-d.vx*30)*h;d.vy+=((m.y-d.y)*260-d.vy*30)*h;
+          const ox=d.x,oy=d.y;d.x+=d.vx*h;d.y+=d.vy*h;
+          d.phase+=Math.hypot(d.x-ox,d.y-oy)*2.2;
+        }
+      }
       const s=toScreen(d.x,d.y),size=MON_SIZE[m.id]||88;
-      const hover=(DATA.monsters[m.id].shape==='bird'||DATA.monsters[m.id].shape==='ghost')?Math.sin(now/300+m.x*5)*6-8:0;
-      const squash=DATA.monsters[m.id].shape==='slime'?1+Math.sin(now/240+m.x*7)*.06:1;
-      shadow(s.x,s.y+30,size*.30);
-      ctx.save();ctx.translate(s.x,s.y+34+hover);ctx.scale(2-squash,squash);ctx.translate(-s.x,-(s.y+34+hover));
-      const hit=now-(hitAt.get(m)||0)<130;
-      if(hit)ctx.filter='brightness(2.4) saturate(.4)';
+      const mSpeed=Math.hypot(d.vx,d.vy),mMoving=mSpeed>.35;
+      const flying=shape==='bird'||shape==='ghost';
+      const hover=flying?Math.sin(now/300+m.x*5)*6-9:0;
+      // 歩行の上下動（足が地面につく瞬間に沈む）
+      const stepWave=Math.abs(Math.sin(Math.PI*d.phase));
+      const bob=flying?0:(mMoving?-stepWave*6:Math.sin(now/460+m.x*3)*1.6);
+      let squashY=shape==='slime'?1+Math.sin(now/240+m.x*7)*.07:1;
+      let squashX=2-squashY;
+      if(mMoving&&!flying){const contact=1-stepWave;squashY*=1-.055*contact;squashX*=1+.045*contact;}
+      // 被弾ののけぞり＋攻撃の踏み込み
+      const anim=monAnimOf(m);
+      const hitT=(now-anim.hitT0)/280;
+      const knock=hitT>=0&&hitT<1?Math.sin(Math.min(1,hitT*1.6)*Math.PI*.5)*(1-hitT):0;
+      if(knock>0){squashX*=1+.16*knock;squashY*=1-.13*knock;}
+      const atkT2=(now-anim.atkT0)/340;
+      let lungeX=0,lungeY=0;
+      if(atkT2>=0&&atkT2<1){
+        const l=atkT2<.22?-7*Math.sin(atkT2/.22*Math.PI/2)
+          :atkT2<.55?30*Math.sin((atkT2-.22)/.33*Math.PI/2)
+          :30*Math.cos((atkT2-.55)/.45*Math.PI/2);
+        lungeX=anim.atkDx*l;lungeY=anim.atkDy*l*.62;
+        squashX*=1+.06*Math.sin(atkT2*Math.PI);squashY*=1-.04*Math.sin(atkT2*Math.PI);
+      }
+      const lean=clamp(d.vx*.04,-.12,.12)+(knock>0?-Math.sign(anim.kx||1)*.10*knock:0);
+      shadow(s.x,s.y+30,size*.30*(1+(bob+hover)/130),.38*(1+(bob+hover)/160));
+      const hit=now-(hitAt.get(m)||0)<170;
+      ctx.save();
+      if(hit)ctx.filter='brightness(2.6) saturate(.35)';
       if(m.status&&m.status.sleep>0)ctx.globalAlpha=.82;
+      const drawX=s.x+anim.kx*knock+lungeX,drawY=s.y+34+bob+hover+anim.ky*knock+lungeY;
       if(m.disguised)drawSprite('items',5,s.x,s.y+30+bobSmall(now),56);
-      else{const[sheet,idx]=MON_SPRITE[m.id];drawSprite(sheet,idx,s.x,s.y+34+hover,size,p.x<m.x);}
+      else{const[sheet,idx]=MON_SPRITE[m.id];
+        drawSprite(sheet,idx,drawX,drawY,size,p.x<m.x,{rot:lean,sx:squashX,sy:squashY});}
       ctx.restore();ctx.filter='none';ctx.globalAlpha=1;
       if(m.hp<m.maxhp){
         const w=Math.min(64,size*.72);
@@ -831,22 +1138,42 @@ function draw(){
       const s=toScreen(dispP.x,dispP.y);
       const row=p.dir===0||p.dir===1||p.dir===7?3:(p.dir===2||p.dir===3)?2:(p.dir===6||p.dir===5)?1:0;
       heroRow=row;
-      const moving=Math.abs(dispP.x-p.x)>.04||Math.abs(dispP.y-p.y)>.04||now-lastMoveAt<280;
-      const frame=moving?Math.floor(now/130)%4:0;
-      const atkT=(now-heroAttackAt)/260;
-      const lunge=atkT<1?Math.sin(atkT*Math.PI)*16:0;
+      const speed=Math.hypot(dispP.vx,dispP.vy);
+      const moving=speed>.35||Math.hypot(p.x-dispP.x,p.y-dispP.y)>.035;
+      // 歩行コマは移動距離に連動（足運びと進む速さが一致する）
+      const frame=moving?Math.floor(dispP.phase)%4:0;
+      const stepWave=Math.abs(Math.sin(Math.PI*dispP.phase));
+      const walkBob=moving?-stepWave*7:Math.sin(now/520)*1.6;
+      const contact=moving?1-stepWave:0;
+      let heroSx=1+.045*contact,heroSy=1-.055*contact;
+      let heroRot=clamp(dispP.vx*.045,-.13,.13);
+      // 攻撃: ため→踏み込み→戻る
+      const atkT=(now-heroAttackAt)/340;
+      let lunge=0;
+      if(atkT>=0&&atkT<1){
+        lunge=atkT<.22?-8*Math.sin(atkT/.22*Math.PI/2)
+          :atkT<.55?27*Math.sin((atkT-.22)/.33*Math.PI/2)
+          :27*Math.cos((atkT-.55)/.45*Math.PI/2);
+        const stretch=Math.sin(atkT*Math.PI);
+        heroSx*=1+.07*stretch;heroSy*=1-.05*stretch;
+        heroRot+=heroAttackDir[0]*.16*stretch;
+      }
       const dvec=DIRS[p.dir];
-      const hurt=now-heroHurtAt<200;
+      const hurt=now-heroHurtAt<220;
+      const knockT=(now-heroKnock.t0)/300;
+      const knockK=knockT>=0&&knockT<1?Math.sin(Math.min(1,knockT*1.7)*Math.PI*.5)*(1-knockT):0;
       const shake=hurt?(Math.random()-.5)*6:0;
       // 向きマーカー
       ctx.save();ctx.fillStyle='rgba(255,213,79,.85)';
       ctx.translate(s.x+dvec[0]*34,s.y+30+dvec[1]*16);ctx.rotate(Math.atan2(dvec[1],dvec[0]));
       ctx.beginPath();ctx.moveTo(9,0);ctx.lineTo(-6,-6);ctx.lineTo(-6,6);ctx.closePath();ctx.fill();ctx.restore();
-      shadow(s.x,s.y+34,30);
+      shadow(s.x+heroKnock.x*knockK,s.y+34,30*(1+walkBob/110),.40*(1+walkBob/150));
       ctx.save();
-      if(hurt)ctx.filter='brightness(2.2) sepia(.6) hue-rotate(-35deg)';
-      const idleBob=moving?0:Math.sin(now/520)*1.6;
-      drawHeroSprite(row,frame,s.x+dvec[0]*lunge+shake,s.y+40+dvec[1]*lunge*.6+idleBob,152);
+      if(hurt)ctx.filter='brightness(2.4) sepia(.7) hue-rotate(-35deg)';
+      drawHeroSprite(row,frame,
+        s.x+heroAttackDir[0]*lunge+heroKnock.x*knockK+shake,
+        s.y+40+heroAttackDir[1]*lunge*.62+heroKnock.y*knockK+walkBob,
+        152,false,{rot:heroRot,sx:heroSx,sy:heroSy});
       ctx.restore();ctx.filter='none';
       if(p.status.sleep>0){ctx.fillStyle='#bbdefb';ctx.font='bold 26px sans-serif';ctx.fillText('Z',s.x+34,s.y-52+Math.sin(now/400)*3);}
     }
@@ -854,20 +1181,75 @@ function draw(){
   // エフェクト
   fx=fx.filter(f=>now-f.t0<f.dur);
   for(const f of fx){
+    if(now<f.t0)continue;
     const t=(now-f.t0)/f.dur,s=toScreen(f.x,f.y);
     if(f.type==='slash'){
-      ctx.save();ctx.translate(s.x,s.y-8);ctx.rotate(-.7+t*1.5);
-      ctx.strokeStyle='rgba(255,255,255,'+(1-t)+')';ctx.lineWidth=9-t*5;ctx.lineCap='round';
-      ctx.beginPath();ctx.arc(0,0,40,-.9,.9);ctx.stroke();
-      ctx.strokeStyle='rgba(255,213,79,'+(1-t)*.8+')';ctx.lineWidth=4;
-      ctx.beginPath();ctx.arc(0,0,48,-.8,.8);ctx.stroke();ctx.restore();
+      // 斬撃の弧: ためた分だけ遅れて、太い三日月が振り抜ける
+      ctx.save();ctx.translate(s.x,s.y-16);ctx.rotate(f.ang);
+      const sweep=-1.25+t*2.5;
+      for(let i=0;i<3;i++){
+        const tt=clamp(t-i*.14,0,1),a0=-1.25+tt*2.5;
+        ctx.save();ctx.rotate(a0);
+        const grad=ctx.createLinearGradient(0,-58,0,58);
+        const base=(1-t)*(f.crit?.95:.8)*(1-i*.32);
+        grad.addColorStop(0,'rgba(255,255,255,0)');
+        grad.addColorStop(.5,f.crit?'rgba(255,213,79,'+base+')':'rgba(220,240,255,'+base+')');
+        grad.addColorStop(1,'rgba(255,255,255,0)');
+        ctx.fillStyle=grad;
+        ctx.beginPath();
+        ctx.arc(0,0,62,-.62,.62);ctx.arc(0,0,34,.62,-.62,true);ctx.closePath();ctx.fill();
+        ctx.restore();
+      }
+      ctx.strokeStyle='rgba(255,255,255,'+(1-t)*.95+')';ctx.lineWidth=3.5;ctx.lineCap='round';
+      ctx.save();ctx.rotate(sweep);
+      ctx.beginPath();ctx.arc(0,0,62,-.62,.62);ctx.stroke();ctx.restore();
+      ctx.restore();
+    }else if(f.type==='claw'){
+      ctx.save();ctx.translate(s.x,s.y-18);ctx.rotate(.5-t*.25);
+      ctx.lineCap='round';
+      for(let i=-1;i<=1;i++){
+        ctx.strokeStyle='rgba(255,120,110,'+(1-t)*.9+')';ctx.lineWidth=7;
+        ctx.beginPath();ctx.moveTo(i*17-16,-34);ctx.quadraticCurveTo(i*17+8,0,i*17-8,38);ctx.stroke();
+        ctx.strokeStyle='rgba(255,255,255,'+(1-t)+')';ctx.lineWidth=2.6;
+        ctx.beginPath();ctx.moveTo(i*17-16,-34);ctx.quadraticCurveTo(i*17+8,0,i*17-8,38);ctx.stroke();
+      }
+      ctx.restore();
+    }else if(f.type==='ring'){
+      const r=14+(f.r-14)*(1-Math.pow(1-t,3));
+      ctx.save();ctx.translate(s.x,s.y-8);ctx.scale(1,.62);
+      ctx.strokeStyle=f.color+(1-t)*.85+')';ctx.lineWidth=6*(1-t)+1.5;
+      ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.stroke();
+      ctx.strokeStyle=f.color+(1-t)*.4+')';ctx.lineWidth=12*(1-t)+2;
+      ctx.beginPath();ctx.arc(0,0,r*.78,0,Math.PI*2);ctx.stroke();
+      ctx.restore();
+    }else if(f.type==='proj'){
+      const e=toScreen(f.x1,f.y1),tt=t*t*(3-2*t);
+      const px=s.x+(e.x-s.x)*tt,py=s.y-26+(e.y-26-s.y)*tt-Math.sin(tt*Math.PI)*16;
+      for(let i=1;i<=4;i++){
+        const bt=clamp(tt-i*.07,0,1);
+        ctx.save();ctx.globalAlpha=.32*(1-i/5);ctx.fillStyle=f.color;
+        ctx.beginPath();ctx.arc(s.x+(e.x-s.x)*bt,s.y-26+(e.y-26-s.y)*bt-Math.sin(bt*Math.PI)*16,9-i*1.6,0,Math.PI*2);ctx.fill();ctx.restore();
+      }
+      const g=ctx.createRadialGradient(px,py,1,px,py,17);
+      g.addColorStop(0,'#ffffff');g.addColorStop(.4,f.color);g.addColorStop(1,'rgba(0,0,0,0)');
+      ctx.fillStyle=g;ctx.beginPath();ctx.arc(px,py,17,0,Math.PI*2);ctx.fill();
     }else if(f.type==='num'){
-      ctx.save();ctx.globalAlpha=1-t*t;ctx.font='bold 30px sans-serif';ctx.textAlign='center';
-      ctx.lineWidth=5;ctx.strokeStyle='rgba(0,0,0,.75)';
-      const yy=s.y-58-t*44;ctx.strokeText(f.text,s.x,yy);ctx.fillStyle=f.color;ctx.fillText(f.text,s.x,yy);ctx.restore();
+      const pop=1+.75*Math.exp(-t*7),rise=52*(1-Math.pow(1-t,2));
+      ctx.save();ctx.globalAlpha=t>.72?1-(t-.72)/.28:1;
+      ctx.translate(s.x,s.y-62-rise);ctx.scale(pop,pop);
+      ctx.font='bold '+(f.small?21:f.crit?38:31)+'px sans-serif';ctx.textAlign='center';
+      ctx.lineWidth=6;ctx.strokeStyle='rgba(0,0,0,.8)';
+      ctx.strokeText(f.text,0,0);ctx.fillStyle=f.color;ctx.fillText(f.text,0,0);ctx.restore();
+    }else if(f.type==='spark'){
+      const px=s.x+f.vx*t*52,py=s.y-20+f.vy*t*52+t*t*34;
+      ctx.save();ctx.globalAlpha=1-t;ctx.strokeStyle=f.color;ctx.lineWidth=2.6;ctx.lineCap='round';
+      ctx.beginPath();ctx.moveTo(px-f.vx*7,py-f.vy*7);ctx.lineTo(px,py);ctx.stroke();ctx.restore();
+    }else if(f.type==='dust'){
+      ctx.save();ctx.globalAlpha=.34*(1-t);ctx.fillStyle='#c9b48c';
+      ctx.beginPath();ctx.ellipse(s.x+f.vx*t*30,s.y+30+f.vy*t*20,f.r*(1+t*1.7),f.r*.55*(1+t*1.4),0,0,Math.PI*2);ctx.fill();ctx.restore();
     }else if(f.type==='particle'){
       ctx.save();ctx.globalAlpha=1-t;ctx.fillStyle=f.color;
-      ctx.beginPath();ctx.arc(s.x+f.vx*t*46,s.y-14+f.vy*t*46+t*t*56,3.4*(1-t)+1,0,Math.PI*2);ctx.fill();ctx.restore();
+      ctx.beginPath();ctx.arc(s.x+f.vx*t*54,s.y-16+f.vy*t*54+t*t*64,3.8*(1-t)+1,0,Math.PI*2);ctx.fill();ctx.restore();
     }
   }
   // 照明とビネット
@@ -875,6 +1257,14 @@ function draw(){
   const lg=ctx.createRadialGradient(ps.x,ps.y-10,TILE*1.7,ps.x,ps.y-10,TILE*5.6);
   lg.addColorStop(0,'rgba(0,0,10,0)');lg.addColorStop(.62,'rgba(0,0,16,.16)');lg.addColorStop(1,'rgba(0,0,12,.62)');
   ctx.fillStyle=lg;ctx.fillRect(0,0,W,W);
+  const hurtT=(now-heroHurtAt)/420;
+  if(hurtT>=0&&hurtT<1){
+    const vg=ctx.createRadialGradient(W/2,W/2,W*.30,W/2,W/2,W*.72);
+    vg.addColorStop(0,'rgba(200,30,20,0)');
+    vg.addColorStop(1,'rgba(200,30,20,'+(.42*(1-hurtT))+')');
+    ctx.fillStyle=vg;ctx.fillRect(0,0,W,W);
+  }
+  ctx.restore();
   drawMinimap(now);
 }
 function bobSmall(now){return Math.sin(now/380)*3;}
@@ -1003,7 +1393,7 @@ function drawVillage(now){
     ctx.fillStyle='#fff8e1';ctx.beginPath();ctx.ellipse(tx,644,3.6,7,0,0,Math.PI*2);ctx.fill();
   }
   const frame=Math.floor(now/300)%4;
-  drawHeroSprite(0,frame,396,782,150);
+  drawHeroSprite(0,frame,396,782-Math.abs(Math.sin(now/300*Math.PI))*4,150);
   ctx.fillStyle='rgba(38,50,56,.92)';rr(226,18,340,48,24);ctx.fill();
   ctx.strokeStyle='#ffd54f';ctx.lineWidth=3;rr(226,18,340,48,24);ctx.stroke();
   ctx.fillStyle='#fff8e1';ctx.font='bold 28px sans-serif';
@@ -1161,10 +1551,10 @@ function showTitle(){
   openPanel('迷宮サラリーマン',
     '<p>会社帰り、駅の地下通路を歩いていたら、見知らぬ村にたどり着いた。村の地下には迷宮があり、最深部の<b>'+DATA.treasure+'</b>を持ち帰れば元の世界へ帰れるという。</p>'+
     '<p class="small">スーツ姿のまま、30階の迷宮へ。倒れれば持ち物は失うが、倉庫の品は残る。</p>'+
-    (saved?'<button class="bigbtn gold" onclick="resumeRun()">途中から再開する（'+saved.floor+'階）</button>':'')+
-    '<button class="bigbtn gold" onclick="enterVillage()">'+DATA.village+'へ</button>'+
-    '<button class="bigbtn" onclick="openHelp()">遊び方</button>'+
-    '<p class="small">v2.1　挑戦'+profile.runs+'回　最高到達'+profile.best+'階'+(profile.cleared?'　クリア済み':'')+'</p>');
+    '<div class="menu-list">'+(saved?menuItemHTML('▶','途中から再開する',saved.floor+'階','resumeRun()','primary'):'')+
+    menuItemHTML('▶',DATA.village+'へ','','enterVillage()','primary')+
+    menuItemHTML('？','遊び方','','openHelp()')+'</div>'+
+    '<p class="small">v2.2　挑戦'+profile.runs+'回　最高到達'+profile.best+'階'+(profile.cleared?'　クリア済み':'')+'</p>');
 }
 function enterVillage(){mode='village';closePanel();log(DATA.village+'に着いた。メニューから施設を使おう。');startBgm();update();openVillageMenu();}
 function resumeRun(){
@@ -1175,6 +1565,6 @@ function resumeRun(){
   uidSeq=Math.max(1,...all.map(i=>i.uid||0))+1;
   mode='dungeon';closePanel();log(run.floor+'階から再開した。');startBgm();update();
 }
-window.MEIKYU={stick,snapDir,get run(){return run},get mode(){return mode},get profile(){return profile},startRun,tryMove,useStairs,enterVillage,DATA,makeItem,genFloor};
+window.MEIKYU={stick,snapDir,get run(){return run},get mode(){return mode},get profile(){return profile},startRun,tryMove,useStairs,enterVillage,openInventory,openShop,openWarehouse,openSynthesis,openEncyclopedia,attackFacing,closePanel,DATA,makeItem,genFloor,get dispP(){return dispP}};
 showTitle();
-log('迷宮サラリーマン v2.1');
+log('迷宮サラリーマン v2.2');
