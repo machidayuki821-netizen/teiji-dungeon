@@ -1,4 +1,4 @@
-/* 『迷宮サラリーマン』v2.2 UI — 深い藍＋金アクセントのクリーンRPG */
+/* 『迷宮サラリーマン』v2.3 UI — 深い藍＋金アクセントのクリーンRPG */
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{
   --ink:#eef2fb;--ink-dim:#a9b4cc;--gold:#e8c15a;--gold-deep:#b98a2e;
@@ -20,7 +20,7 @@ html,body{margin:0;padding:0;background:radial-gradient(120% 90% at 50% 0%,#232f
 .bar span{position:absolute;inset:0;text-align:center;font-size:11.5px;font-weight:bold;line-height:18px;text-shadow:0 1px 3px #000}
 #stage-wrap{position:relative;border-radius:16px;box-shadow:0 8px 26px rgba(0,0,0,.6)}
 canvas#game{width:100%;aspect-ratio:1;display:block;background:#06090b;border:2px solid rgba(232,193,90,.55);border-radius:16px;touch-action:none}
-#minimap{position:absolute;left:10px;top:10px;width:104px;height:72px;border:1.5px solid rgba(232,193,90,.7);border-radius:9px;box-shadow:0 3px 10px rgba(0,0,0,.6);pointer-events:none;background:rgba(8,12,20,.8)}
+#minimap{position:absolute;left:8px;top:8px;width:92px;height:63px;opacity:.92;border:1.5px solid rgba(232,193,90,.7);border-radius:9px;box-shadow:0 3px 10px rgba(0,0,0,.6);pointer-events:none;background:rgba(8,12,20,.8)}
 #version{position:absolute;right:12px;bottom:9px;font-size:12px;font-weight:bold;color:#ffe9b0;text-shadow:0 1px 3px #000}
 #log{height:70px;overflow-y:auto;background:rgba(16,22,36,.92);border:1px solid var(--line);border-radius:12px;padding:6px 11px;font-size:13.5px;line-height:1.45}
 #log div{color:var(--ink-dim)}#log div:last-child{color:#ffe9b0;font-weight:bold}

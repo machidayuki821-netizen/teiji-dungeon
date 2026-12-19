@@ -1,10 +1,10 @@
-// 『迷宮サラリーマン』 v2.2 - オリジナル作品。素材・名称・音はすべて自作。
+// 『迷宮サラリーマン』 v2.3 - オリジナル作品。素材・名称・音はすべて自作。
 'use strict';
 const $ = id => document.getElementById(id);
 const cv = $('game'), ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality='high';
-const TILE = 72, VIEW = 9, MW = 44, MH = 30;
-const ZOOM = 792/(VIEW*TILE); // 1マスを大きく見せる（v2.2）
+const TILE = 72, VIEW = 7, MW = 44, MH = 30;
+const ZOOM = 792/(VIEW*TILE); // 1マスを大きく見せる: 7マス表示でv2.2比約29%拡大（v2.3）
 const DIRS = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
 let uidSeq = 1;
 const rnd = (a,b)=>a+Math.floor(Math.random()*(b-a+1));
@@ -463,7 +463,7 @@ function dropItem(it){
   run.items.push({x:run.player.x,y:run.player.y,item:it});log(itemName(it)+'を置いた。');endTurn();
 }
 
-// ---------- パネル／メニュー v2.2（タップで選択→アクションバー） ----------
+// ---------- パネル／メニュー v2.3（タップで選択→アクションバー） ----------
 function openPanel(title,html,keepScroll){
   const body=$('panel-body'),st=keepScroll?body.scrollTop:0;
   $('panel-title').textContent=title;body.innerHTML=html;$('overlay').hidden=false;
@@ -837,7 +837,7 @@ function useStairs(){
   }else log('階段の上にいない。');
 }
 
-// ---------- 描画 v2.2（大きなマス・歩行モーション・戦闘エフェクト） ----------
+// ---------- 描画 v2.3（大きなマス・歩行モーション・戦闘エフェクト） ----------
 const IMG={};
 for(const k of['hero','monsters_a','monsters_b','items']){const im=new Image();im.src=(window.SPRITE_DATA&&window.SPRITE_DATA[k])||('img/v2/'+k+'.webp');im.onload=()=>{draw();if(!$('overlay').hidden)paintIcons();};IMG[k]=im;}
 const MON_SPRITE={slime:['monsters_a',0],rat:['monsters_a',1],bat:['monsters_a',2],goblin:['monsters_a',3],mushroom:['monsters_a',4],thief:['monsters_a',5],skeleton:['monsters_a',6],orc:['monsters_a',7],mimic:['monsters_a',8],mage:['monsters_a',9],sleeper:['monsters_a',10],splitter:['monsters_a',11],ogre:['monsters_b',0],gargoyle:['monsters_b',1],dullahan:['monsters_b',2],ghost:['monsters_b',3],wyvern:['monsters_b',4],reaper:['monsters_b',5],dragon:['monsters_b',6]};
@@ -1004,7 +1004,7 @@ function draw(){
       if(Math.hypot(dispP.vx,dispP.vy)>.8)fxDust(dispP.x,dispP.y+.42);} // 足音の土煙
   }
   const camX=dispP.x-(VIEW-1)/2,camY=dispP.y-(VIEW-1)/2;
-  const W=cv.width;
+  const W=cv.width/ZOOM;
   ctx.fillStyle='#06090b';ctx.fillRect(0,0,W,W);
   const x0=Math.floor(camX)-1,x1=Math.ceil(camX)+VIEW,y0=Math.floor(camY)-1,y1=Math.ceil(camY)+VIEW;
   for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
@@ -1254,7 +1254,7 @@ function draw(){
   }
   // 照明とビネット
   const ps=toScreen(dispP.x,dispP.y);
-  const lg=ctx.createRadialGradient(ps.x,ps.y-10,TILE*1.7,ps.x,ps.y-10,TILE*5.6);
+  const lg=ctx.createRadialGradient(ps.x,ps.y-10,TILE*1.35,ps.x,ps.y-10,TILE*4.35);
   lg.addColorStop(0,'rgba(0,0,10,0)');lg.addColorStop(.62,'rgba(0,0,16,.16)');lg.addColorStop(1,'rgba(0,0,12,.62)');
   ctx.fillStyle=lg;ctx.fillRect(0,0,W,W);
   const hurtT=(now-heroHurtAt)/420;
@@ -1554,7 +1554,7 @@ function showTitle(){
     '<div class="menu-list">'+(saved?menuItemHTML('▶','途中から再開する',saved.floor+'階','resumeRun()','primary'):'')+
     menuItemHTML('▶',DATA.village+'へ','','enterVillage()','primary')+
     menuItemHTML('？','遊び方','','openHelp()')+'</div>'+
-    '<p class="small">v2.2　挑戦'+profile.runs+'回　最高到達'+profile.best+'階'+(profile.cleared?'　クリア済み':'')+'</p>');
+    '<p class="small">v2.3　挑戦'+profile.runs+'回　最高到達'+profile.best+'階'+(profile.cleared?'　クリア済み':'')+'</p>');
 }
 function enterVillage(){mode='village';closePanel();log(DATA.village+'に着いた。メニューから施設を使おう。');startBgm();update();openVillageMenu();}
 function resumeRun(){
@@ -1567,4 +1567,4 @@ function resumeRun(){
 }
 window.MEIKYU={stick,snapDir,get run(){return run},get mode(){return mode},get profile(){return profile},startRun,tryMove,useStairs,enterVillage,openInventory,openShop,openWarehouse,openSynthesis,openEncyclopedia,attackFacing,closePanel,DATA,makeItem,genFloor,get dispP(){return dispP}};
 showTitle();
-log('迷宮サラリーマン v2.2');
+log('迷宮サラリーマン v2.3');
