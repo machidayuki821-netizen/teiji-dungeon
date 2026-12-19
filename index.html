@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#14100c">
 <meta name="description" content="迷宮サラリーマン - スマホ特化ターン制ローグライクダンジョン">
 <title>迷宮サラリーマン</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2.1">
 </head>
 <body>
 <div id="app">
@@ -20,14 +20,13 @@
   </header>
   <div id="stage-wrap">
     <canvas id="game" width="792" height="792" aria-label="ゲーム画面"></canvas>
-    <canvas id="minimap" width="132" height="90"></canvas><div id="version">v2.0</div>
+    <canvas id="minimap" width="132" height="90"></canvas><div id="version">v2.1</div>
   </div>
   <div id="log" aria-live="polite"></div>
   <div id="controls">
-    <div id="dpad">
-      <button data-dir="-1,-1">↖</button><button data-dir="0,-1">↑</button><button data-dir="1,-1">↗</button>
-      <button data-dir="-1,0">←</button><button id="btn-wait">待</button><button data-dir="1,0">→</button>
-      <button data-dir="-1,1">↙</button><button data-dir="0,1">↓</button><button data-dir="1,1">↘</button>
+    <div id="stick-zone" aria-label="移動スティック">
+      <div id="stick-base"><div id="stick-knob"></div></div>
+      <div id="stick-hint">ここをなぞって移動</div>
     </div>
     <div id="actions">
       <button id="btn-attack">攻撃</button>
@@ -35,6 +34,7 @@
       <button id="btn-items">持ち物</button>
       <button id="btn-menu">メニュー</button>
       <button id="btn-face">向き</button>
+      <button id="btn-wait">待つ</button>
       <button id="btn-sound">音:入</button>
     </div>
   </div>
@@ -45,8 +45,8 @@
     </div>
   </div>
 </div>
-<script src="sprites.js"></script>
-<script src="data.js"></script>
-<script src="game.js"></script>
+<script src="sprites.js?v=2.1"></script>
+<script src="data.js?v=2.1"></script>
+<script src="game.js?v=2.1"></script>
 </body>
 </html>

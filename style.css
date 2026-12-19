@@ -15,8 +15,12 @@ canvas#game{width:100%;aspect-ratio:1;display:block;background:#06090b;border:3p
 #version{position:absolute;right:12px;bottom:9px;font-size:12px;font-weight:bold;color:#ffe9b0;text-shadow:0 1px 3px #000;opacity:.95}
 #log{height:66px;overflow-y:auto;background:linear-gradient(180deg,rgba(43,30,20,.96),rgba(28,19,13,.96));border:2px solid #8d6e3f;border-radius:12px;padding:6px 11px;font-size:13.5px;line-height:1.5;box-shadow:inset 0 2px 8px rgba(0,0,0,.6)}
 #log div{color:#d8cbb2}#log div:last-child{color:#ffe082;font-weight:bold}
-#controls{display:flex;gap:10px;align-items:stretch}
-#dpad{display:grid;grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,46px);gap:4px}
+#controls{display:flex;gap:10px;align-items:stretch;height:32dvh;min-height:188px;max-height:252px;background:linear-gradient(180deg,rgba(43,30,20,.96),rgba(23,17,12,.98));border:2px solid #8d6e3f;border-radius:14px;padding:8px;box-shadow:inset 0 2px 8px rgba(0,0,0,.6)}
+#stick-zone{position:relative;flex:1.25;touch-action:none;border-radius:12px;background:radial-gradient(90% 90% at 50% 50%,rgba(255,233,176,.07),rgba(0,0,0,.12) 75%)}
+#stick-base{position:absolute;left:50%;top:50%;width:136px;height:136px;margin:-68px 0 0 -68px;border-radius:50%;background:radial-gradient(circle,rgba(239,230,207,.10),rgba(239,230,207,.02) 70%);border:2px solid rgba(201,162,39,.55);box-shadow:inset 0 0 0 8px rgba(239,230,207,.04),0 2px 10px rgba(0,0,0,.45);pointer-events:none}
+#stick-base.active{background:rgba(255,255,255,.12);border-color:rgba(255,233,176,.75)}
+#stick-knob{position:absolute;left:50%;top:50%;width:58px;height:58px;margin:-29px 0 0 -29px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#e05260,#8b1e32 75%);border:2px solid rgba(201,162,39,.9);box-shadow:0 3px 8px rgba(0,0,0,.55);pointer-events:none}
+#stick-hint{position:absolute;bottom:7px;width:100%;text-align:center;font-size:11px;color:#b8a888;pointer-events:none;text-shadow:0 1px 2px #000}
 #actions{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:6px}
 button{font:inherit;font-size:15px;font-weight:bold;color:#fff8e1;background:linear-gradient(180deg,#7a5c3e,#543d28 55%,#42301f);border:2px solid #c9a227;border-bottom-width:5px;border-radius:12px;padding:8px 4px;cursor:pointer;user-select:none;-webkit-user-select:none;text-shadow:0 1px 2px #000;box-shadow:0 3px 7px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.28)}
 button:active{transform:translateY(3px);border-bottom-width:2px}
@@ -36,4 +40,4 @@ button:disabled{opacity:.38}
 .gold{background:linear-gradient(180deg,#ffd54f,#c9a227 55%,#8d6e00);border-color:#fff3c4;color:#3a2a00;text-shadow:0 1px 0 rgba(255,255,255,.6)}
 h3{margin:14px 0 4px;color:#8d6e00;border-bottom:2px solid #e3cf9a;padding-bottom:2px}
 .small{font-size:12px;color:#7a6440}
-@media (max-height:700px){#log{height:50px}#dpad{grid-template-rows:repeat(3,40px)}#minimap{width:84px;height:58px}}
+@media (max-height:700px){#log{height:50px}#controls{min-height:164px}#stick-base{width:118px;height:118px;margin:-59px 0 0 -59px}#minimap{width:84px;height:58px}}

@@ -1,4 +1,4 @@
-// 『迷宮サラリーマン』 v2.0 - オリジナル作品。素材・名称・音はすべて自作。
+// 『迷宮サラリーマン』 v2.1 - オリジナル作品。素材・名称・音はすべて自作。
 'use strict';
 const $ = id => document.getElementById(id);
 const cv = $('game'), ctx = cv.getContext('2d');
@@ -198,19 +198,34 @@ function visible(x,y){
   const r=roomAt(p.x,p.y);return !!(r&&x>=r.x-1&&x<r.x+r.w+1&&y>=r.y-1&&y<r.y+r.h+1);
 }
 function tryMove(dx,dy){
-  if(mode!=='dungeon'||!run)return;
+  // 戻り値: スティック連続移動を続けてよいか（定時ダンジョン方式）
+  if(mode!=='dungeon'||!run)return false;
   const p=run.player;
   p.dir=DIRS.findIndex(d=>d[0]===dx&&d[1]===dy);
-  if(faceMode){faceMode=false;log('向きを変えた。');update();return;}
-  if(p.status.sleep>0){log('眠っていて動けない！');endTurn();return;}
-  if(p.status.freeze>0){log('金縛りで動けない！');endTurn();return;}
+  if(faceMode){faceMode=false;log('向きを変えた。');update();return false;}
+  if(p.status.sleep>0){log('眠っていて動けない！');endTurn();return false;}
+  if(p.status.freeze>0){log('金縛りで動けない！');endTurn();return false;}
   if(p.status.confuse>0&&chance(.6)){const d=pick(DIRS);dx=d[0];dy=d[1];log('混乱してふらついた！');}
   const nx=p.x+dx,ny=p.y+dy,m=monsterAt(nx,ny);
-  if(m){attackMonster(m);endTurn();return;}
-  if(tileAt(nx,ny)===0){update();return;}
-  if(dx&&dy&&(tileAt(p.x+dx,p.y)===0&&tileAt(p.x,p.y+dy)===0)){update();return;}
+  if(m){attackMonster(m);endTurn();return false;} // 攻撃したら連続移動は止める
+  if(tileAt(nx,ny)===0){update();return false;} // 壁: 向きだけ変わる
+  if(dx&&dy&&(tileAt(p.x+dx,p.y)===0&&tileAt(p.x,p.y+dy)===0)){update();return false;}
+  const prevRoom=roomAt(p.x,p.y), hpBefore=p.hp, invBefore=run.inventory.length;
+  const seenBefore=new Set(run.monsters.filter(mm=>mm.hp>0&&visible(mm.x,mm.y)));
   p.x=nx;p.y=ny;lastMoveAt=performance.now();
-  onStep();endTurn();
+  onStep();if(!run)return false;endTurn();if(!run)return false;
+  // 連続移動を止める場所: 階段・拾い物・部屋と通路の境目・分かれ道・新しい敵・隣の敵・被弾
+  let keep=true;
+  if(run.stairs&&p.x===run.stairs.x&&p.y===run.stairs.y)keep=false;
+  if(run.inventory.length!==invBefore)keep=false;
+  const nowRoom=roomAt(p.x,p.y);
+  if((!prevRoom&&nowRoom)||(prevRoom&&!nowRoom))keep=false;
+  if(!nowRoom){let n=0;for(const d of [[0,-1],[1,0],[0,1],[-1,0]])if(tileAt(p.x+d[0],p.y+d[1])>0)n++;if(n>=3)keep=false;}
+  for(const mm of run.monsters){if(mm.hp<=0)continue;
+    if(visible(mm.x,mm.y)&&!seenBefore.has(mm))keep=false;
+    if(dist(p,mm)<=1)keep=false;}
+  if(p.hp<hpBefore)keep=false;
+  return keep;
 }
 function onStep(){
   const p=run.player;
@@ -523,7 +538,7 @@ function openMenu(){
 function giveUp(){closePanel();if(run)endRun('death');}
 function openHelp(){
   openPanel('遊び方','<p>会社帰り、駅の地下通路から迷宮に迷い込んだサラリーマン。地下30階の'+DATA.treasure+'を持ち帰れば帰れる。</p>'+
-  '<h3>操作</h3><p>スワイプ：8方向移動／タップ：その方向へ移動・攻撃／長押し：調べる<br>十字ボタン・攻撃・待つ・向き変更も使える。キーボードは矢印＋QWEADZXC、Space待機、Enter階段、I持ち物。</p>'+
+  '<h3>操作</h3><p>スティック：なぞって8方向移動（短く倒すと1歩、倒し続けると連続移動）／タップ：その方向へ移動・攻撃／長押し：調べる<br>攻撃・待つ・向き変更ボタンも使える。「向き」を押してからスティックを倒すと、向きだけ変えられる。キーボードは矢印＋QWEADZXC、Space待機、Enter階段、I持ち物。</p>'+
   '<h3>ルール</h3><p>1歩ごとに敵も動く。満腹度が0になるとHPが減るのでお弁当を食べよう。巻物・壺・杖は未識別。倒れると持ち物は失うが、村の倉庫に預けた品は残る。装備は合成屋や合成の壺で強くできる（印は最大3つ）。</p>'+
   '<h3>やり込み</h3><p>クリアすると果てなし迷宮（99階・持ち込み不可）が解放される。図鑑コンプリートも目指そう。</p>');
 }
@@ -604,7 +619,7 @@ function useStairs(){
   }else log('階段の上にいない。');
 }
 
-// ---------- 描画 v2.0（オリジナル生成スプライト＋手描き風タイル） ----------
+// ---------- 描画 v2.1（オリジナル生成スプライト＋手描き風タイル） ----------
 const IMG={};
 for(const k of['hero','monsters_a','monsters_b','items']){const im=new Image();im.src=(window.SPRITE_DATA&&window.SPRITE_DATA[k])||('img/v2/'+k+'.webp');im.onload=()=>draw();IMG[k]=im;}
 const MON_SPRITE={slime:['monsters_a',0],rat:['monsters_a',1],bat:['monsters_a',2],goblin:['monsters_a',3],mushroom:['monsters_a',4],thief:['monsters_a',5],skeleton:['monsters_a',6],orc:['monsters_a',7],mimic:['monsters_a',8],mage:['monsters_a',9],sleeper:['monsters_a',10],splitter:['monsters_a',11],ogre:['monsters_b',0],gargoyle:['monsters_b',1],dullahan:['monsters_b',2],ghost:['monsters_b',3],wyvern:['monsters_b',4],reaper:['monsters_b',5],dragon:['monsters_b',6]};
@@ -1012,16 +1027,89 @@ function update(){
 requestAnimationFrame(function loop(){draw();requestAnimationFrame(loop);});
 
 // ---------- 入力 ----------
-document.querySelectorAll('#dpad button[data-dir]').forEach(b=>{
-  b.addEventListener('click',()=>{const[a,c]=b.dataset.dir.split(',').map(Number);
-    if(mode==='village'){openVillageMenu();return;}tryMove(a,c);});
+// ---------- 操作: 8方向スティック（定時ダンジョン方式） ----------
+// 短く倒すと1歩、倒し続けると連続移動。斜めは判定を広めにしている
+const STICK={deadZone:22,radius:60,hysteresis:10,changeDelay:120,repeatDelay:500,repeatInterval:170};
+const stick={active:false,id:null,ox:0,oy:0,dir:null,halted:false,timer:null};
+const stickZone=$('stick-zone'),stickBase=$('stick-base'),stickKnob=$('stick-knob');
+function angleDiff(a,b){const d=Math.abs(a-b)%360;return d>180?360-d:d;}
+// 角度を8方向に吸着（上下左右は35度、斜めは55度の幅。現在の方向は少し広めに保つ）
+function snapDir(angleDeg,current){
+  const center=i=>(i*45-90+360)%360; // DIRS[0]=北
+  if(current!==null){const half=(current%2===0?17.5:27.5)+STICK.hysteresis;
+    if(angleDiff(angleDeg,center(current))<=half)return current;}
+  for(let i=0;i<8;i++){const half=i%2===0?17.5:27.5;
+    if(angleDiff(angleDeg,center(i))<=half)return i;}
+  return 0;
+}
+function setStickDir(d){
+  if(d===stick.dir)return;
+  const prev=stick.dir;
+  clearTimeout(stick.timer);
+  stick.dir=d;stick.halted=false;
+  if(d===null)return;
+  if(faceMode){ // 向き変えモード: 向きだけ変えて移動しない
+    if(mode==='dungeon'&&run){run.player.dir=d;update();}
+    return;
+  }
+  if(prev===null)firstStickStep(); // 中央から倒した瞬間はすぐに1歩
+  else stick.timer=setTimeout(firstStickStep,STICK.changeDelay); // 方向転換時は少し待つ
+}
+function firstStickStep(){
+  if(!stick.active||stick.dir===null)return;
+  if(!$('overlay').hidden){stick.halted=true;return;}
+  const[dx,dy]=DIRS[stick.dir];
+  if(!tryMove(dx,dy))stick.halted=true;
+  stick.timer=setTimeout(repeatStickStep,STICK.repeatDelay);
+}
+function repeatStickStep(){
+  if(!stick.active||stick.dir===null||stick.halted)return;
+  if(!$('overlay').hidden){stick.halted=true;return;}
+  const[dx,dy]=DIRS[stick.dir];
+  if(!tryMove(dx,dy))stick.halted=true;
+  stick.timer=setTimeout(repeatStickStep,STICK.repeatInterval);
+}
+function updateStick(e){
+  const rect=stickZone.getBoundingClientRect();
+  const dx=e.clientX-rect.left-stick.ox,dy=e.clientY-rect.top-stick.oy;
+  const len=Math.hypot(dx,dy);
+  if(len<STICK.deadZone){stickKnob.style.transform='translate(0px,0px)';setStickDir(null);return;}
+  let angle=Math.atan2(dy,dx)*180/Math.PI;if(angle<0)angle+=360;
+  const d=snapDir(angle,stick.dir);
+  const[sx,sy]=DIRS[d],sl=Math.hypot(sx,sy),r=Math.min(len,STICK.radius);
+  stickKnob.style.transform='translate('+((sx/sl)*r)+'px,'+((sy/sl)*r)+'px)';
+  setStickDir(d);
+}
+function releaseStick(){
+  stick.active=false;stick.id=null;clearTimeout(stick.timer);
+  stick.dir=null;stick.halted=false;
+  if(faceMode)faceMode=false; // 向き変えモードは指を離したら終わる
+  stickBase.classList.remove('active');
+  stickBase.style.left='';stickBase.style.top='';
+  stickKnob.style.transform='translate(0px,0px)';
+}
+stickZone.addEventListener('pointerdown',e=>{
+  e.preventDefault();
+  if(stick.active)return;
+  if(mode==='village'){openVillageMenu();return;}
+  if(mode!=='dungeon'||!$('overlay').hidden)return;
+  try{stickZone.setPointerCapture(e.pointerId);}catch(err){}
+  const rect=stickZone.getBoundingClientRect();
+  stick.active=true;stick.id=e.pointerId;
+  stick.ox=e.clientX-rect.left;stick.oy=e.clientY-rect.top;
+  stickBase.style.left=stick.ox+'px';stickBase.style.top=stick.oy+'px'; // 触れた場所に土台を移動
+  stickBase.classList.add('active');
+  $('stick-hint').style.display='none';
 });
+stickZone.addEventListener('pointermove',e=>{if(stick.active&&e.pointerId===stick.id)updateStick(e);});
+stickZone.addEventListener('pointerup',e=>{if(e.pointerId===stick.id)releaseStick();});
+stickZone.addEventListener('pointercancel',e=>{if(e.pointerId===stick.id)releaseStick();});
 $('btn-wait').addEventListener('click',()=>{if(mode==='village')openVillageMenu();else waitTurn();});
 $('btn-attack').addEventListener('click',()=>{if(mode==='village')openVillageMenu();else attackFacing();});
 $('btn-stairs').addEventListener('click',()=>{if(mode==='village')openVillageMenu();else useStairs();});
 $('btn-items').addEventListener('click',openInventory);
 $('btn-menu').addEventListener('click',openMenu);
-$('btn-face').addEventListener('click',()=>{faceMode=true;log('次に押した方向を向く（ターンは進まない）。');});
+$('btn-face').addEventListener('click',()=>{faceMode=true;log('スティックで向きだけ変えられる（ターンは進まない）。指を離すと終わる。');});
 $('btn-sound').addEventListener('click',()=>{profile.sound=!profile.sound;saveProfile();if(profile.sound)startBgm();else stopBgm();update();});
 $('panel-close').addEventListener('click',closePanel);
 let touchStart=null,longTimer=null;
@@ -1076,7 +1164,7 @@ function showTitle(){
     (saved?'<button class="bigbtn gold" onclick="resumeRun()">途中から再開する（'+saved.floor+'階）</button>':'')+
     '<button class="bigbtn gold" onclick="enterVillage()">'+DATA.village+'へ</button>'+
     '<button class="bigbtn" onclick="openHelp()">遊び方</button>'+
-    '<p class="small">v2.0　挑戦'+profile.runs+'回　最高到達'+profile.best+'階'+(profile.cleared?'　クリア済み':'')+'</p>');
+    '<p class="small">v2.1　挑戦'+profile.runs+'回　最高到達'+profile.best+'階'+(profile.cleared?'　クリア済み':'')+'</p>');
 }
 function enterVillage(){mode='village';closePanel();log(DATA.village+'に着いた。メニューから施設を使おう。');startBgm();update();openVillageMenu();}
 function resumeRun(){
@@ -1087,6 +1175,6 @@ function resumeRun(){
   uidSeq=Math.max(1,...all.map(i=>i.uid||0))+1;
   mode='dungeon';closePanel();log(run.floor+'階から再開した。');startBgm();update();
 }
-window.MEIKYU={get run(){return run},get mode(){return mode},get profile(){return profile},startRun,tryMove,useStairs,enterVillage,DATA,makeItem,genFloor};
+window.MEIKYU={stick,snapDir,get run(){return run},get mode(){return mode},get profile(){return profile},startRun,tryMove,useStairs,enterVillage,DATA,makeItem,genFloor};
 showTitle();
-log('迷宮サラリーマン v2.0');
+log('迷宮サラリーマン v2.1');
