@@ -1,10 +1,10 @@
-// 『迷宮サラリーマン』 v2.3 - オリジナル作品。素材・名称・音はすべて自作。
+// 『迷宮サラリーマン』 v2.4 - オリジナル作品。素材・名称・音はすべて自作。
 'use strict';
 const $ = id => document.getElementById(id);
 const cv = $('game'), ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality='high';
 const TILE = 72, VIEW = 7, MW = 44, MH = 30;
-const ZOOM = 792/(VIEW*TILE); // 1マスを大きく見せる: 7マス表示でv2.2比約29%拡大（v2.3）
+const ZOOM = 792/(VIEW*TILE); // 1マスを大きく見せる: 7マス表示でv2.2比約29%拡大（v2.4）
 const DIRS = [[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]];
 let uidSeq = 1;
 const rnd = (a,b)=>a+Math.floor(Math.random()*(b-a+1));
@@ -463,7 +463,7 @@ function dropItem(it){
   run.items.push({x:run.player.x,y:run.player.y,item:it});log(itemName(it)+'を置いた。');endTurn();
 }
 
-// ---------- パネル／メニュー v2.3（タップで選択→アクションバー） ----------
+// ---------- パネル／メニュー v2.4（タップで選択→アクションバー） ----------
 function openPanel(title,html,keepScroll){
   const body=$('panel-body'),st=keepScroll?body.scrollTop:0;
   $('panel-title').textContent=title;body.innerHTML=html;$('overlay').hidden=false;
@@ -837,7 +837,7 @@ function useStairs(){
   }else log('階段の上にいない。');
 }
 
-// ---------- 描画 v2.3（大きなマス・歩行モーション・戦闘エフェクト） ----------
+// ---------- 描画 v2.4（壁境界・8方向・主人公サイズ・歩行モーション・戦闘エフェクト） ----------
 const IMG={};
 for(const k of['hero','monsters_a','monsters_b','items']){const im=new Image();im.src=(window.SPRITE_DATA&&window.SPRITE_DATA[k])||('img/v2/'+k+'.webp');im.onload=()=>{draw();if(!$('overlay').hidden)paintIcons();};IMG[k]=im;}
 const MON_SPRITE={slime:['monsters_a',0],rat:['monsters_a',1],bat:['monsters_a',2],goblin:['monsters_a',3],mushroom:['monsters_a',4],thief:['monsters_a',5],skeleton:['monsters_a',6],orc:['monsters_a',7],mimic:['monsters_a',8],mage:['monsters_a',9],sleeper:['monsters_a',10],splitter:['monsters_a',11],ogre:['monsters_b',0],gargoyle:['monsters_b',1],dullahan:['monsters_b',2],ghost:['monsters_b',3],wyvern:['monsters_b',4],reaper:['monsters_b',5],dragon:['monsters_b',6]};
@@ -908,10 +908,10 @@ function hash(x,y){let h=(x*374761393+y*668265263)^0x5bf03635;h=(h^(h>>13))*1274
 function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
 function shadow(cx,cy,w,alpha){ctx.save();ctx.fillStyle='rgba(0,0,0,'+(alpha===undefined?.38:alpha)+')';ctx.beginPath();ctx.ellipse(cx,cy,w,w*.30,0,0,Math.PI*2);ctx.fill();ctx.restore();}
 const PAL={
- '洞窟':{floor:['#a07a52','#96714c','#aa845c'],grout:'#6b4f33',wallTop:'#4f3d2f',wallFace:'#3a2b20',wallDark:'#241a12',accent:'#ffb74d',prop:'#a1887f'},
- '古代遺跡':{floor:['#b3a37e','#a6956f','#bcae8a'],grout:'#7d7050',wallTop:'#9a8a66',wallFace:'#6f6248',wallDark:'#524734',accent:'#ffd54f',prop:'#8d7f5c'},
- '溶岩地帯':{floor:['#77503f','#6b4636','#825846'],grout:'#402a20',wallTop:'#3d2a24',wallFace:'#33201b',wallDark:'#211310',accent:'#ff7043',prop:'#795548'},
- '最深部の神殿':{floor:['#546e7a','#4a626e','#5d7885'],grout:'#2e424c',wallTop:'#455a64',wallFace:'#2c3a41',wallDark:'#1a262c',accent:'#80deea',prop:'#607d8b'},
+ '洞窟':{floor:['#a07a52','#96714c','#aa845c'],grout:'#6b4f33',wallTop:'#37312c',wallFace:'#241f1c',wallDark:'#141110',accent:'#ffb74d',prop:'#a1887f'},
+ '古代遺跡':{floor:['#b3a37e','#a6956f','#bcae8a'],grout:'#7d7050',wallTop:'#5c5546',wallFace:'#3e382c',wallDark:'#28241b',accent:'#ffd54f',prop:'#8d7f5c'},
+ '溶岩地帯':{floor:['#77503f','#6b4636','#825846'],grout:'#402a20',wallTop:'#2c2126',wallFace:'#1e1518',wallDark:'#120c0e',accent:'#ff7043',prop:'#795548'},
+ '最深部の神殿':{floor:['#546e7a','#4a626e','#5d7885'],grout:'#2e424c',wallTop:'#22303a',wallFace:'#162128',wallDark:'#0d1419',accent:'#80deea',prop:'#607d8b'},
 };
 function drawFloorTile(sx,sy,x,y,pal,themeName,now){
   const h=hash(x,y),T=TILE;
@@ -943,27 +943,59 @@ function drawFloorTile(sx,sy,x,y,pal,themeName,now){
       ctx.fillStyle='rgba(255,255,255,.18)';ctx.beginPath();ctx.ellipse(px0-3,py0-2,4.5,2.4,0,0,Math.PI*2);ctx.fill();}
   }
 }
-function drawWallTile(sx,sy,x,y,pal,belowFloor,now){
+function drawWallTile(sx,sy,x,y,pal,nb,now){
+  // nb: {n,e,s,w} 隣が床なら true。壁は床よりずっと暗く冷たい石ブロックで描き、
+  // 床との境目には正面・側面と影を付けて「進めない」ことが一目で分かるようにする（v2.4）
   const T=TILE,h=hash(x,y);
-  // 天面
+  // 天面: 大きな石ブロック（床の石畳とは模様も色も変える）
   ctx.fillStyle=pal.wallTop;ctx.fillRect(sx,sy,T,T);
+  // 大きな石ブロック: 横目地1本＋縦目地1本（床の細かい石畳と模様を変える）
+  ctx.fillStyle=h>.5?'rgba(255,255,255,.05)':'rgba(0,0,0,.14)';
+  ctx.fillRect(sx+3,sy+3,T-6,T/2-5);
+  ctx.fillStyle=h>.5?'rgba(0,0,0,.14)':'rgba(255,255,255,.04)';
+  ctx.fillRect(sx+3,sy+T/2+2,T-6,T/2-5);
+  ctx.strokeStyle='rgba(0,0,0,.6)';ctx.lineWidth=3.4;
+  ctx.beginPath();ctx.moveTo(sx,sy+T/2);ctx.lineTo(sx+T,sy+T/2);ctx.stroke();
+  const seamX=sx+((x+y)%2?T*.34:T*.66);
+  ctx.beginPath();ctx.moveTo(seamX,sy);ctx.lineTo(seamX,sy+T/2);
+  ctx.moveTo(sx+T-seamX+sx,sy+T/2);ctx.lineTo(sx+T-seamX+sx,sy+T);ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,.10)';ctx.lineWidth=1.8;
+  ctx.beginPath();ctx.moveTo(sx+3,sy+T-3);ctx.lineTo(sx+3,sy+3);ctx.lineTo(sx+T-3,sy+3);ctx.stroke();
+  // 岩の斑点・ひび
   for(let i=0;i<6;i++){const hx=hash(x*5+i,y*7-i),hy=hash(x*9-i,y*3+i);
-    ctx.fillStyle=i%2?'rgba(0,0,0,.14)':'rgba(255,255,255,.08)';
-    ctx.beginPath();ctx.ellipse(sx+7+hx*(T-14),sy+7+hy*(T-30),3+hx*6,2+hy*4,0,0,Math.PI*2);ctx.fill();}
-  if(belowFloor){
-    // 正面（高さの表現）
-    const fy=sy+T-30;
+    ctx.fillStyle=i%2?'rgba(0,0,0,.22)':'rgba(255,255,255,.06)';
+    ctx.beginPath();ctx.ellipse(sx+7+hx*(T-14),sy+7+hy*(T-24),3+hx*6,2+hy*4,0,0,Math.PI*2);ctx.fill();}
+  if(h>.6){ctx.strokeStyle='rgba(0,0,0,.5)';ctx.lineWidth=2;ctx.beginPath();
+    let cx=sx+14+h*38,cy=sy+6;ctx.moveTo(cx,cy);
+    for(let i=0;i<4;i++){cx+=(hash(x+i*2,y)-.5)*24;cy+=12;ctx.lineTo(cx,cy);}ctx.stroke();}
+  // 側面（左右が床のとき）: 縦の壁面を描いて横方向の境界も壁らしくする
+  for(const side of['w','e']){
+    if(!nb[side])continue;
+    const fx=side==='w'?sx:sx+T-13;
+    const grad=ctx.createLinearGradient(fx,0,fx+13,0);
+    if(side==='w'){grad.addColorStop(0,pal.wallDark);grad.addColorStop(1,pal.wallFace);}
+    else{grad.addColorStop(0,pal.wallFace);grad.addColorStop(1,pal.wallDark);}
+    ctx.fillStyle=grad;ctx.fillRect(fx,sy,13,T);
+    ctx.strokeStyle='rgba(0,0,0,.45)';ctx.lineWidth=2;
+    for(let yy=sy+18;yy<sy+T;yy+=18){ctx.beginPath();ctx.moveTo(fx,yy);ctx.lineTo(fx+13,yy);ctx.stroke();}
+    ctx.fillStyle='rgba(255,255,255,.16)';
+    ctx.fillRect(side==='w'?sx:sx+T-2.5,sy,2.5,T);
+  }
+  if(nb.s){
+    // 正面（高さの表現）: 床より一段高い壁面＋足元の影
+    const fy=sy+T-34;
     const grad=ctx.createLinearGradient(0,fy,0,sy+T);
     grad.addColorStop(0,pal.wallFace);grad.addColorStop(1,pal.wallDark);
-    ctx.fillStyle=grad;ctx.fillRect(sx,fy,T,30);
-    ctx.fillStyle='rgba(255,255,255,.22)';ctx.fillRect(sx,fy,T,3);
-    ctx.strokeStyle='rgba(0,0,0,.35)';ctx.lineWidth=2;
-    ctx.beginPath();ctx.moveTo(sx,fy+15);ctx.lineTo(sx+T,fy+15);ctx.stroke();
+    ctx.fillStyle=grad;ctx.fillRect(sx,fy,T,34);
+    ctx.fillStyle='rgba(255,255,255,.28)';ctx.fillRect(sx,fy,T,3.5);
+    ctx.fillStyle='rgba(0,0,0,.55)';ctx.fillRect(sx,sy+T-5,T,5);
+    ctx.strokeStyle='rgba(0,0,0,.5)';ctx.lineWidth=2.4;
+    ctx.beginPath();ctx.moveTo(sx,fy+17);ctx.lineTo(sx+T,fy+17);ctx.stroke();
     const off=(y%2)*24+h*8;
-    for(let bx=sx+off-24;bx<sx+T;bx+=36){ctx.beginPath();ctx.moveTo(bx,fy);ctx.lineTo(bx,fy+15);ctx.moveTo(bx+18,fy+15);ctx.lineTo(bx+18,sy+T);ctx.stroke();}
+    for(let bx=sx+off-24;bx<sx+T;bx+=36){ctx.beginPath();ctx.moveTo(bx,fy);ctx.lineTo(bx,fy+17);ctx.moveTo(bx+18,fy+17);ctx.lineTo(bx+18,sy+T);ctx.stroke();}
     // 松明（ときどき）
     if(h>.78){
-      const tx=sx+T/2,ty=fy+8,flick=Math.sin(now/90+x*7)*2;
+      const tx=sx+T/2,ty=fy+9,flick=Math.sin(now/90+x*7)*2;
       const g=ctx.createRadialGradient(tx,ty-8,2,tx,ty-8,58);
       g.addColorStop(0,'rgba(255,190,80,.65)');g.addColorStop(1,'rgba(255,120,0,0)');
       ctx.fillStyle=g;ctx.fillRect(tx-58,ty-66,116,116);
@@ -973,7 +1005,8 @@ function drawWallTile(sx,sy,x,y,pal,belowFloor,now){
       ctx.fillStyle=fg;ctx.beginPath();ctx.ellipse(tx,ty-7,6.5,11+flick,0,0,Math.PI*2);ctx.fill();
     }
   }
-  ctx.strokeStyle='rgba(0,0,0,.30)';ctx.lineWidth=2;ctx.strokeRect(sx+1,sy+1,T-2,T-2);
+  if(nb.n){ctx.fillStyle='rgba(0,0,0,.35)';ctx.fillRect(sx,sy,T,4);}
+  ctx.strokeStyle='rgba(0,0,0,.6)';ctx.lineWidth=2.6;ctx.strokeRect(sx+1.3,sy+1.3,T-2.6,T-2.6);
 }
 function draw(){
   const now=performance.now();
@@ -1009,17 +1042,26 @@ function draw(){
   const x0=Math.floor(camX)-1,x1=Math.ceil(camX)+VIEW,y0=Math.floor(camY)-1,y1=Math.ceil(camY)+VIEW;
   for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
     const sx=(x-camX)*TILE,sy=(y-camY)*TILE;
-    if(x<0||y<0||x>=MW||y>=MH){ctx.fillStyle=pal.wallDark;ctx.fillRect(sx,sy,TILE,TILE);continue;}
+    if(x<0||y<0||x>=MW||y>=MH){ctx.fillStyle='#05070a';ctx.fillRect(sx,sy,TILE,TILE);continue;}
     const vis=visible(x,y),key=x+','+y;
     if(vis)run.explored[key]=true;
-    if(!run.explored[key]){ctx.fillStyle=pal.wallDark;ctx.fillRect(sx,sy,TILE,TILE);
-      const hh=hash(x*3,y*5);ctx.fillStyle='rgba(255,255,255,.045)';
-      ctx.beginPath();ctx.ellipse(sx+14+hh*44,sy+16+hash(y,x)*40,7+hh*9,4+hh*5,hh*3,0,Math.PI*2);ctx.fill();
-      ctx.strokeStyle='rgba(0,0,0,.4)';ctx.lineWidth=2;ctx.strokeRect(sx+1,sy+1,TILE-2,TILE-2);continue;}
+    if(!run.explored[key]){ // 未探索はマス目のない闇（床・壁と紛らわしくしない）
+      ctx.fillStyle='#05070a';ctx.fillRect(sx,sy,TILE,TILE);continue;}
     const t=run.grid[y][x];
-    if(t===0)drawWallTile(sx,sy,x,y,pal,y+1<MH&&run.grid[y+1][x]>0,now);
+    const isFloor=(xx,yy)=>xx>=0&&yy>=0&&xx<MW&&yy<MH&&run.grid[yy][xx]>0;
+    if(t===0)drawWallTile(sx,sy,x,y,pal,{n:isFloor(x,y-1),e:isFloor(x+1,y),s:isFloor(x,y+1),w:isFloor(x-1,y)},now);
     else{
       drawFloorTile(sx,sy,x,y,pal,theme.name,now);
+      // 壁際の床に落ちる影（壁の高さと境界を明確に）
+      if(!isFloor(x,y-1)){const g=ctx.createLinearGradient(0,sy,0,sy+24);
+        g.addColorStop(0,'rgba(0,0,0,.52)');g.addColorStop(1,'rgba(0,0,0,0)');
+        ctx.fillStyle=g;ctx.fillRect(sx,sy,TILE,24);}
+      if(!isFloor(x-1,y)){const g=ctx.createLinearGradient(sx,0,sx+18,0);
+        g.addColorStop(0,'rgba(0,0,0,.38)');g.addColorStop(1,'rgba(0,0,0,0)');
+        ctx.fillStyle=g;ctx.fillRect(sx,sy,18,TILE);}
+      if(!isFloor(x+1,y)){const g=ctx.createLinearGradient(sx+TILE,0,sx+TILE-14,0);
+        g.addColorStop(0,'rgba(0,0,0,.30)');g.addColorStop(1,'rgba(0,0,0,0)');
+        ctx.fillStyle=g;ctx.fillRect(sx+TILE-14,sy,14,TILE);}
       if(t===2){ // 水場
         const g=ctx.createLinearGradient(sx,sy,sx,sy+TILE);
         g.addColorStop(0,'rgba(41,182,246,.78)');g.addColorStop(1,'rgba(2,119,189,.88)');
@@ -1040,7 +1082,7 @@ function draw(){
         if(bub>.55){ctx.fillStyle='rgba(255,248,225,.9)';ctx.beginPath();ctx.arc(sx+20+hash(x,y)*32,sy+24+hash(y,x)*26,3+bub*3,0,Math.PI*2);ctx.fill();}
       }
     }
-    if(!vis){ctx.fillStyle='rgba(4,10,24,.46)';ctx.fillRect(sx,sy,TILE,TILE);}
+    if(!vis){ctx.fillStyle='rgba(6,12,28,.34)';ctx.fillRect(sx,sy,TILE,TILE);}
   }
   const toScreen=(x,y)=>({x:(x-camX)*TILE+TILE/2,y:(y-camY)*TILE+TILE/2});
   // 階段
@@ -1136,7 +1178,7 @@ function draw(){
       if(m.status&&m.status.confuse>0){ctx.fillStyle='#fff59d';ctx.font='bold 22px sans-serif';ctx.fillText('？',s.x+size*.28,s.y-size*.55);}
     }else{
       const s=toScreen(dispP.x,dispP.y);
-      const row=p.dir===0||p.dir===1||p.dir===7?3:(p.dir===2||p.dir===3)?2:(p.dir===6||p.dir===5)?1:0;
+      const row=p.dir; // 8方向スプライト（行=DIRSの添字: 北,北東,東,南東,南,南西,西,北西）
       heroRow=row;
       const speed=Math.hypot(dispP.vx,dispP.vy);
       const moving=speed>.35||Math.hypot(p.x-dispP.x,p.y-dispP.y)>.035;
@@ -1167,13 +1209,13 @@ function draw(){
       ctx.save();ctx.fillStyle='rgba(255,213,79,.85)';
       ctx.translate(s.x+dvec[0]*34,s.y+30+dvec[1]*16);ctx.rotate(Math.atan2(dvec[1],dvec[0]));
       ctx.beginPath();ctx.moveTo(9,0);ctx.lineTo(-6,-6);ctx.lineTo(-6,6);ctx.closePath();ctx.fill();ctx.restore();
-      shadow(s.x+heroKnock.x*knockK,s.y+34,30*(1+walkBob/110),.40*(1+walkBob/150));
+      shadow(s.x+heroKnock.x*knockK,s.y+33,23*(1+walkBob/110),.40*(1+walkBob/150));
       ctx.save();
       if(hurt)ctx.filter='brightness(2.4) sepia(.7) hue-rotate(-35deg)';
       drawHeroSprite(row,frame,
         s.x+heroAttackDir[0]*lunge+heroKnock.x*knockK+shake,
-        s.y+40+heroAttackDir[1]*lunge*.62+heroKnock.y*knockK+walkBob,
-        152,false,{rot:heroRot,sx:heroSx,sy:heroSy});
+        s.y+38+heroAttackDir[1]*lunge*.62+heroKnock.y*knockK+walkBob,
+        110,false,{rot:heroRot,sx:heroSx,sy:heroSy});
       ctx.restore();ctx.filter='none';
       if(p.status.sleep>0){ctx.fillStyle='#bbdefb';ctx.font='bold 26px sans-serif';ctx.fillText('Z',s.x+34,s.y-52+Math.sin(now/400)*3);}
     }
@@ -1255,7 +1297,7 @@ function draw(){
   // 照明とビネット
   const ps=toScreen(dispP.x,dispP.y);
   const lg=ctx.createRadialGradient(ps.x,ps.y-10,TILE*1.35,ps.x,ps.y-10,TILE*4.35);
-  lg.addColorStop(0,'rgba(0,0,10,0)');lg.addColorStop(.62,'rgba(0,0,16,.16)');lg.addColorStop(1,'rgba(0,0,12,.62)');
+  lg.addColorStop(0,'rgba(0,0,10,0)');lg.addColorStop(.62,'rgba(0,0,16,.08)');lg.addColorStop(1,'rgba(0,0,12,.40)');
   ctx.fillStyle=lg;ctx.fillRect(0,0,W,W);
   const hurtT=(now-heroHurtAt)/420;
   if(hurtT>=0&&hurtT<1){
@@ -1393,7 +1435,7 @@ function drawVillage(now){
     ctx.fillStyle='#fff8e1';ctx.beginPath();ctx.ellipse(tx,644,3.6,7,0,0,Math.PI*2);ctx.fill();
   }
   const frame=Math.floor(now/300)%4;
-  drawHeroSprite(0,frame,396,782-Math.abs(Math.sin(now/300*Math.PI))*4,150);
+  drawHeroSprite(4,frame,396,782-Math.abs(Math.sin(now/300*Math.PI))*4,138);
   ctx.fillStyle='rgba(38,50,56,.92)';rr(226,18,340,48,24);ctx.fill();
   ctx.strokeStyle='#ffd54f';ctx.lineWidth=3;rr(226,18,340,48,24);ctx.stroke();
   ctx.fillStyle='#fff8e1';ctx.font='bold 28px sans-serif';
@@ -1554,7 +1596,7 @@ function showTitle(){
     '<div class="menu-list">'+(saved?menuItemHTML('▶','途中から再開する',saved.floor+'階','resumeRun()','primary'):'')+
     menuItemHTML('▶',DATA.village+'へ','','enterVillage()','primary')+
     menuItemHTML('？','遊び方','','openHelp()')+'</div>'+
-    '<p class="small">v2.3　挑戦'+profile.runs+'回　最高到達'+profile.best+'階'+(profile.cleared?'　クリア済み':'')+'</p>');
+    '<p class="small">v2.4　挑戦'+profile.runs+'回　最高到達'+profile.best+'階'+(profile.cleared?'　クリア済み':'')+'</p>');
 }
 function enterVillage(){mode='village';closePanel();log(DATA.village+'に着いた。メニューから施設を使おう。');startBgm();update();openVillageMenu();}
 function resumeRun(){
@@ -1567,4 +1609,4 @@ function resumeRun(){
 }
 window.MEIKYU={stick,snapDir,get run(){return run},get mode(){return mode},get profile(){return profile},startRun,tryMove,useStairs,enterVillage,openInventory,openShop,openWarehouse,openSynthesis,openEncyclopedia,attackFacing,closePanel,DATA,makeItem,genFloor,get dispP(){return dispP}};
 showTitle();
-log('迷宮サラリーマン v2.3');
+log('迷宮サラリーマン v2.4');
