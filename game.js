@@ -2,7 +2,7 @@
 // game.js ― ゲームの仕組み（段階⑦：敵・状態異常・鍛冶屋）
 // ============================================================
 'use strict';
-const GAME_VERSION = '7.13'; // プログラムのバージョン（画面右下に表示）
+const GAME_VERSION = '7.14'; // プログラムのバージョン（画面右下に表示）
 
 // ---- 定数 ----
 const T_WALL = 0;   // 壁
@@ -3557,22 +3557,113 @@ function drawWeaponShape(item, size, rot) {
   ctx.restore();
 }
 // 盾を描く。原点 = 盾の中心
-function drawShieldShape(item, size, tilt) {
+// v7.14: 真正面の平面を貼る描き方をやめ、
+//  ・向きに合わせた角度（横幅の圧縮＋斜めのせん断）で「体の横で構えている」向きにする
+//  ・厚み（側面）を体の側へずらして描き、縁の立体感を出す
+//  ・表面は湾曲した陰影（外側ハイライト〜内側の落ち影）で、のっぺり感を消す
+//  ・裏側が見える向き（上・斜め上）では内側の面＋ベルト＋持ち手を描く
+// view: { mode:'front'|'back'|'side', f:向いている左右, squeeze:横圧縮率, sway:歩行の揺れ(-1..1) }
+function shieldSilhouette(item, u, W, H) {
+  ctx.beginPath();
+  if (item.id === 'shield_case') {
+    ctx.roundRect(-W / 2, -H * 0.38, W, H * 0.76, u * 0.04);
+  } else if (item.id === 'shield_file') {
+    ctx.roundRect(-W / 2, -H / 2, W, H, u * 0.025);
+  } else if (item.id === 'shield_alarm') {
+    ctx.arc(0, 0, W * 0.52, 0, Math.PI * 2);
+  } else {
+    const w = W / 2, h = H / 2;
+    ctx.moveTo(-w, -h + u * 0.03);
+    ctx.quadraticCurveTo(0, -h - u * 0.035, w, -h + u * 0.03);
+    ctx.quadraticCurveTo(w, h * 0.25, 0, h);
+    ctx.quadraticCurveTo(-w, h * 0.25, -w, -h + u * 0.03);
+    ctx.closePath();
+  }
+}
+function drawShieldShape(item, size, tilt, view) {
   const pal = equipPalette(item);
   const u = size;
-  const W = u * 0.345, H = u * 0.41;
+  const v = view || { mode: 'front', f: 1, squeeze: 0.85, sway: 0 };
+  const W = u * 0.33, H = u * 0.40;
+  const outline = '#20242c';
   ctx.save();
   ctx.rotate(tilt);
   ctx.lineJoin = 'round';
   if ((item.plus || 0) >= 5) { ctx.shadowColor = 'rgba(232,195,90,0.8)'; ctx.shadowBlur = u * 0.05; }
-  const outline = '#20242c';
+
+  // 盾の面の向き：横圧縮＋せん断で、体の横に角度をつけて構えた面にする。
+  // 歩行の揺れ(sway)で圧縮率もわずかに変わり、面が首を振るように見える。
+  const squeeze = Math.max(0.3, Math.min(0.95, v.squeeze + v.sway * 0.045));
+  const shear = -v.f * (v.mode === 'side' ? 0.10 : 0.055) + v.sway * 0.03;
+  // 厚みの方向（体の側＝内側へ、少し下へ）
+  const tx = v.f * u * 0.045, ty = u * 0.022; // 体の側へ
+
+  // 体に落ちる影（盾が体から離れて前に出ていることを示す）
+  ctx.save();
+  ctx.translate(tx * 1.7, ty * 2.4);
+  ctx.transform(squeeze, shear, 0, 1, 0, 0);
+  ctx.fillStyle = 'rgba(10,10,18,0.34)';
+  shieldSilhouette(item, u, W, H); ctx.fill();
+  ctx.restore();
+
+  // 厚み（側面）：シルエットを体の側へずらして暗く描く。数段重ねて縁をなめらかに
+  for (let i = 3; i >= 1; i--) {
+    ctx.save();
+    ctx.translate(tx * i / 3, ty * i / 3);
+    ctx.transform(squeeze, shear, 0, 1, 0, 0);
+    ctx.fillStyle = i === 3 ? pal.rim : shadeColor(pal.rim, -18 * (3 - i));
+    ctx.strokeStyle = outline; ctx.lineWidth = u * 0.013;
+    shieldSilhouette(item, u, W, H); ctx.fill(); if (i === 3) ctx.stroke();
+    ctx.restore();
+  }
+  // 側面のハイライト（厚みの上縁に光）
+  ctx.save();
+  ctx.translate(tx, ty);
+  ctx.transform(squeeze, shear, 0, 1, 0, 0);
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = u * 0.012;
+  ctx.beginPath();
+  ctx.moveTo(-W / 2 + u * 0.01, -H / 2 + u * 0.045);
+  ctx.quadraticCurveTo(0, -H / 2 - u * 0.02, W / 2 - u * 0.01, -H / 2 + u * 0.045);
+  ctx.stroke();
+  ctx.restore();
+
+  // 表面（ここから面の座標系）
+  ctx.save();
+  ctx.transform(squeeze, shear, 0, 1, 0, 0);
   const grad = ctx.createLinearGradient(-W / 2, -H / 2, W / 2, H / 2);
   grad.addColorStop(0, pal.face);
   grad.addColorStop(1, pal.faceDark);
   ctx.strokeStyle = outline; ctx.lineWidth = u * 0.015;
 
-  if (item.id === 'shield_case') {
-    // アタッシュケース
+  if (v.mode === 'back') {
+    // 裏側：内側の面（暗め）＋十字ベルト＋持ち手。腕が通っていることが分かる
+    const bg = ctx.createLinearGradient(-W / 2, 0, W / 2, 0);
+    bg.addColorStop(0, shadeColor(pal.faceDark, -26));
+    bg.addColorStop(0.55, shadeColor(pal.faceDark, -6));
+    bg.addColorStop(1, shadeColor(pal.faceDark, -34));
+    ctx.fillStyle = bg;
+    shieldSilhouette(item, u, W, H); ctx.fill(); ctx.stroke();
+    // 内側の縁（表側のふちが巻き込んでいる）
+    ctx.strokeStyle = pal.rim; ctx.lineWidth = u * 0.026;
+    shieldSilhouette(item, u, W - u * 0.045, H - u * 0.045); ctx.stroke();
+    // ベルト（前腕を通す帯）と持ち手
+    ctx.save();
+    shieldSilhouette(item, u, W, H); ctx.clip();
+    ctx.fillStyle = '#4a3421';
+    ctx.save(); ctx.rotate(0.5); ctx.fillRect(-W * 0.7, -u * 0.045, W * 1.4, u * 0.09); ctx.restore();
+    ctx.fillStyle = '#5a3f27';
+    ctx.save(); ctx.rotate(-0.5); ctx.fillRect(-W * 0.7, -u * 0.04, W * 1.4, u * 0.08); ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = u * 0.01;
+    ctx.beginPath(); ctx.moveTo(-W * 0.4, -H * 0.28); ctx.lineTo(W * 0.35, H * 0.3); ctx.stroke();
+    ctx.restore();
+    // 持ち手（横棒）と鋲
+    ctx.fillStyle = '#2b2735'; ctx.strokeStyle = outline; ctx.lineWidth = u * 0.011;
+    ctx.beginPath(); ctx.roundRect(-u * 0.075, -u * 0.026, u * 0.15, u * 0.052, u * 0.02); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    for (const [rx, ry] of [[-0.12, -0.15], [0.12, -0.15], [-0.13, 0.03], [0.13, 0.03]]) {
+      ctx.beginPath(); ctx.arc(rx * u, ry * u, u * 0.013, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (item.id === 'shield_case') {
     ctx.fillStyle = grad;
     ctx.beginPath(); ctx.roundRect(-W / 2, -H * 0.38, W, H * 0.76, u * 0.04); ctx.fill(); ctx.stroke();
     ctx.strokeStyle = pal.rim; ctx.lineWidth = u * 0.03;
@@ -3581,10 +3672,7 @@ function drawShieldShape(item, size, tilt) {
     ctx.beginPath(); ctx.arc(0, -H * 0.38, u * 0.07, Math.PI, 0); ctx.stroke();
     ctx.fillStyle = pal.emblem;
     ctx.beginPath(); ctx.roundRect(-u * 0.035, -H * 0.1, u * 0.07, u * 0.06, u * 0.012); ctx.fill();
-    ctx.restore(); return;
-  }
-  if (item.id === 'shield_file') {
-    // 分厚いファイル（紙の束）
+  } else if (item.id === 'shield_file') {
     for (let i = 2; i >= 0; i--) {
       ctx.fillStyle = i === 0 ? grad : '#f4efe2';
       ctx.strokeStyle = outline; ctx.lineWidth = u * 0.012;
@@ -3594,10 +3682,7 @@ function drawShieldShape(item, size, tilt) {
     ctx.fillRect(-W / 2, -H / 2, u * 0.055, H);
     ctx.fillStyle = pal.emblem;
     ctx.beginPath(); ctx.arc(u * 0.03, -H * 0.18, u * 0.045, 0, Math.PI * 2); ctx.fill();
-    ctx.restore(); return;
-  }
-  if (item.id === 'shield_alarm') {
-    // 目覚まし時計
+  } else if (item.id === 'shield_alarm') {
     ctx.fillStyle = pal.rim;
     for (const s of [-1, 1]) {
       ctx.beginPath(); ctx.arc(s * W * 0.34, -H * 0.42, u * 0.07, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -3611,73 +3696,99 @@ function drawShieldShape(item, size, tilt) {
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(W * 0.22, W * 0.1); ctx.stroke();
     ctx.fillStyle = pal.emblem;
     ctx.beginPath(); ctx.arc(0, 0, u * 0.022, 0, Math.PI * 2); ctx.fill();
-    ctx.restore(); return;
-  }
-
-  // 通常の盾（ヒーター型）
-  const shieldPath = (inset) => {
-    const w = W / 2 - inset, h = H / 2 - inset;
-    ctx.beginPath();
-    ctx.moveTo(-w, -h + u * 0.03);
-    ctx.quadraticCurveTo(0, -h - u * 0.035, w, -h + u * 0.03);
-    ctx.quadraticCurveTo(w, h * 0.25, 0, h);
-    ctx.quadraticCurveTo(-w, h * 0.25, -w, -h + u * 0.03);
-    ctx.closePath();
-  };
-  ctx.fillStyle = pal.rim;
-  shieldPath(0); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = grad;
-  shieldPath(u * 0.038); ctx.fill();
-  ctx.strokeStyle = 'rgba(32,36,44,0.4)'; ctx.lineWidth = u * 0.009;
-  shieldPath(u * 0.038); ctx.stroke();
-  if (item.id === 'shield_wood') {
-    ctx.strokeStyle = 'rgba(110,74,38,0.55)'; ctx.lineWidth = u * 0.012;
-    for (const fx of [-0.09, 0, 0.09]) {
-      ctx.beginPath(); ctx.moveTo(fx * u, -H * 0.4); ctx.quadraticCurveTo(fx * u * 0.7, 0, fx * u * 0.3, H * 0.34); ctx.stroke();
+  } else {
+    const shieldPath = (inset) => {
+      const w = W / 2 - inset, h = H / 2 - inset;
+      ctx.beginPath();
+      ctx.moveTo(-w, -h + u * 0.03);
+      ctx.quadraticCurveTo(0, -h - u * 0.035, w, -h + u * 0.03);
+      ctx.quadraticCurveTo(w, h * 0.25, 0, h);
+      ctx.quadraticCurveTo(-w, h * 0.25, -w, -h + u * 0.03);
+      ctx.closePath();
+    };
+    ctx.fillStyle = pal.rim;
+    shieldPath(0); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = grad;
+    shieldPath(u * 0.038); ctx.fill();
+    ctx.strokeStyle = 'rgba(32,36,44,0.4)'; ctx.lineWidth = u * 0.009;
+    shieldPath(u * 0.038); ctx.stroke();
+    if (item.id === 'shield_wood') {
+      ctx.strokeStyle = 'rgba(110,74,38,0.55)'; ctx.lineWidth = u * 0.012;
+      for (const fx of [-0.09, 0, 0.09]) {
+        ctx.beginPath(); ctx.moveTo(fx * u, -H * 0.4); ctx.quadraticCurveTo(fx * u * 0.7, 0, fx * u * 0.3, H * 0.34); ctx.stroke();
+      }
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    for (const [rx, ry] of [[-0.13, -0.16], [0.13, -0.16], [-0.145, 0.02], [0.145, 0.02], [0, 0.16]]) {
+      ctx.beginPath(); ctx.arc(rx * u, ry * u, u * 0.014, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = pal.emblem;
+    ctx.strokeStyle = outline; ctx.lineWidth = u * 0.01;
+    if (item.id === 'shield_president') {
+      ctx.beginPath();
+      ctx.moveTo(-u * 0.09, u * 0.03); ctx.lineTo(-u * 0.09, -u * 0.06); ctx.lineTo(-u * 0.04, -u * 0.01);
+      ctx.lineTo(0, -u * 0.09); ctx.lineTo(u * 0.04, -u * 0.01); ctx.lineTo(u * 0.09, -u * 0.06);
+      ctx.lineTo(u * 0.09, u * 0.03); ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else if (item.id === 'shield_silent') {
+      ctx.beginPath(); ctx.arc(u * 0.015, -u * 0.02, u * 0.07, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = pal.faceDark;
+      ctx.beginPath(); ctx.arc(u * 0.05, -u * 0.045, u * 0.06, 0, Math.PI * 2); ctx.fill();
+    } else if (item.id === 'shield_claim') {
+      ctx.beginPath(); ctx.roundRect(-u * 0.085, -u * 0.1, u * 0.17, u * 0.13, u * 0.035); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-u * 0.02, u * 0.03); ctx.lineTo(-u * 0.05, u * 0.09); ctx.lineTo(u * 0.03, u * 0.03); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = `bold ${Math.round(u * 0.11)}px sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('!', 0, -u * 0.032);
+    } else if (item.id === 'shield_paid') {
+      ctx.font = `bold ${Math.round(u * 0.15)}px sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('有', 0, -u * 0.02);
+    } else {
+      const bg = ctx.createRadialGradient(-u * 0.02, -u * 0.05, u * 0.01, 0, -u * 0.02, u * 0.075);
+      bg.addColorStop(0, '#ffffff');
+      bg.addColorStop(1, pal.faceDark);
+      ctx.fillStyle = bg;
+      ctx.beginPath(); ctx.arc(0, -u * 0.02, u * 0.07, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
   }
-  // 鋲（びょう）
-  ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  for (const [rx, ry] of [[-0.13, -0.16], [0.13, -0.16], [-0.145, 0.02], [0.145, 0.02], [0, 0.16]]) {
-    ctx.beginPath(); ctx.arc(rx * u, ry * u, u * 0.014, 0, Math.PI * 2); ctx.fill();
-  }
-  // 紋章
-  ctx.fillStyle = pal.emblem;
-  ctx.strokeStyle = outline; ctx.lineWidth = u * 0.01;
-  if (item.id === 'shield_president') {
-    ctx.beginPath();
-    ctx.moveTo(-u * 0.09, u * 0.03); ctx.lineTo(-u * 0.09, -u * 0.06); ctx.lineTo(-u * 0.04, -u * 0.01);
-    ctx.lineTo(0, -u * 0.09); ctx.lineTo(u * 0.04, -u * 0.01); ctx.lineTo(u * 0.09, -u * 0.06);
-    ctx.lineTo(u * 0.09, u * 0.03); ctx.closePath(); ctx.fill(); ctx.stroke();
-  } else if (item.id === 'shield_silent') {
-    ctx.beginPath(); ctx.arc(u * 0.015, -u * 0.02, u * 0.07, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = pal.faceDark;
-    ctx.beginPath(); ctx.arc(u * 0.05, -u * 0.045, u * 0.06, 0, Math.PI * 2); ctx.fill();
-  } else if (item.id === 'shield_claim') {
-    ctx.beginPath(); ctx.roundRect(-u * 0.085, -u * 0.1, u * 0.17, u * 0.13, u * 0.035); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(-u * 0.02, u * 0.03); ctx.lineTo(-u * 0.05, u * 0.09); ctx.lineTo(u * 0.03, u * 0.03); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#fff'; ctx.font = `bold ${Math.round(u * 0.11)}px sans-serif`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('!', 0, -u * 0.032);
-  } else if (item.id === 'shield_paid') {
-    ctx.font = `bold ${Math.round(u * 0.15)}px sans-serif`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('有', 0, -u * 0.02);
-  } else {
-    // 中央のふくらみ
-    const bg = ctx.createRadialGradient(-u * 0.02, -u * 0.05, u * 0.01, 0, -u * 0.02, u * 0.075);
-    bg.addColorStop(0, '#ffffff');
-    bg.addColorStop(1, pal.faceDark);
-    ctx.fillStyle = bg;
-    ctx.beginPath(); ctx.arc(0, -u * 0.02, u * 0.07, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  }
-  if ((item.plus || 0) < 0) {
+  if ((item.plus || 0) < 0 && v.mode !== 'back') {
     ctx.fillStyle = 'rgba(138,75,42,0.8)';
     for (const [rx, ry, rr] of [[-0.08, 0.08, 0.02], [0.1, -0.1, 0.016]]) {
       ctx.beginPath(); ctx.arc(rx * u, ry * u, rr * u, 0, Math.PI * 2); ctx.fill();
     }
   }
+  // 湾曲の陰影：外側（光が当たる側）から内側（体に近い側）へ落とす。
+  // 平面のまま貼った感じを消す要。歩行の揺れで光の帯もわずかに動く。
+  ctx.save();
+  shieldSilhouette(item, u, W, H); ctx.clip();
+  const innerX = v.f > 0 ? W / 2 : -W / 2;   // 体に近い側
+  const outerX = -innerX;
+  const curve = ctx.createLinearGradient(outerX, 0, innerX, 0);
+  curve.addColorStop(0, 'rgba(255,255,255,0.30)');
+  curve.addColorStop(0.28 + v.sway * 0.05, 'rgba(255,255,255,0.05)');
+  curve.addColorStop(0.62, 'rgba(0,0,0,0)');
+  curve.addColorStop(1, 'rgba(8,10,20,0.42)');
+  ctx.fillStyle = curve;
+  ctx.fillRect(-W / 2 - u * 0.02, -H / 2 - u * 0.05, W + u * 0.04, H + u * 0.1);
+  // 上からの光と下端の影
+  const vert = ctx.createLinearGradient(0, -H / 2, 0, H / 2);
+  vert.addColorStop(0, 'rgba(255,255,255,0.18)');
+  vert.addColorStop(0.35, 'rgba(255,255,255,0)');
+  vert.addColorStop(1, 'rgba(8,10,20,0.30)');
+  ctx.fillStyle = vert;
+  ctx.fillRect(-W / 2 - u * 0.02, -H / 2 - u * 0.05, W + u * 0.04, H + u * 0.1);
   ctx.restore();
+  // 輪郭を最後に締める
+  ctx.strokeStyle = outline; ctx.lineWidth = u * 0.014;
+  shieldSilhouette(item, u, W, H); ctx.stroke();
+  ctx.restore(); // 面の座標系
+  ctx.restore();
+}
+// 色を明るく／暗くする（#rrggbb 前提）
+function shadeColor(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const c = (x) => Math.max(0, Math.min(255, x + amt));
+  return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`;
 }
 // 袖（肩から拳まで）と拳。装備の上から拳を重ねると「握っている」ように見える
 function drawSleeve(x0, y0, x1, y1, size) {
@@ -3755,11 +3866,11 @@ function drawHeroSprite(sx, sy, ts, dir, hurt) {
   // 向きごとの握り位置 [武器x, 武器y, 盾x, 盾y, 武器の前後, 盾の前後]（size に対する割合）
   // 主人公の絵で拳がある場所に合わせている（体の外・上すぎると浮いて見える）
   const EQ = {
-    down:   [ 0.155, -0.325, -0.175, -0.345, 'F', 'F'],
-    up:     [ 0.20,  -0.33,  -0.20,  -0.345, 'B', 'B'],
-    side:   [ 0.10,  -0.325, -0.16,  -0.345, 'F', 'B'],
-    diag:   [ 0.16,  -0.325, -0.18,  -0.345, 'F', 'F'],
-    updiag: [ 0.19,  -0.33,  -0.19,  -0.345, 'B', 'B'],
+    down:   [ 0.155, -0.325, -0.215, -0.315, 'F', 'F'],
+    up:     [ 0.20,  -0.33,  -0.235, -0.32,  'B', 'B'],
+    side:   [ 0.10,  -0.325, -0.185, -0.32,  'F', 'B'],
+    diag:   [ 0.16,  -0.325, -0.215, -0.315, 'F', 'F'],
+    updiag: [ 0.19,  -0.33,  -0.225, -0.32,  'B', 'B'],
   }[key] || [0.155, -0.325, -0.175, -0.345, 'F', 'F'];
   // 歩き・待機で手が少し上下する（体と一緒に動くので一体感が出る）
   const bob = down6 ? 0 : Math.sin(state.player.hop * Math.PI) * 0.018
@@ -3807,13 +3918,53 @@ function drawHeroSprite(sx, sy, ts, dir, hurt) {
   };
   const drawShield = (layer) => {
     if (!p.shield || EQ[5] !== layer) return;
-    const cx2 = down6 ? -0.3 * size : sx2;
-    const cy2 = down6 ? -0.12 * size : sy2;
-    if (!down6 && key !== 'up' && key !== 'updiag') drawSleeve(shS[0], shS[1], cx2, cy2, size);
+    // 歩行連動：体の上下動に対して盾は少し遅れて揺れる。
+    // hop は 1→0 と減るので、位相をずらした波で「持って歩いている」遅れを作る。
+    const phase = (1 - Math.max(0, Math.min(1, p.hop))) * Math.PI;
+    const walking = p.hop > 0.02;
+    const sway = walking ? Math.sin(phase - 0.7) * (p.stepSide || 1) : Math.sin(performance.now() / 900) * 0.12;
+    const lagY = walking ? Math.sin(phase - 0.9) * 0.016 : 0;      // 上下の遅れ
+    const lagX = walking ? Math.cos(phase - 0.6) * 0.008 * (p.stepSide || 1) : 0;
+    const raise = (p.atkT > 0 && !down6) ? -0.02 * Math.sin(Math.min(1, p.atkT) * Math.PI) : 0; // 攻撃時に構える
+    const cx2 = down6 ? -0.3 * size : sx2 + lagX * size;
+    const cy2 = down6 ? -0.12 * size : sy2 + (lagY + raise) * size;
+    const mode = (key === 'up' || key === 'updiag') ? 'back' : (key === 'side' ? 'side' : 'front');
+    const squeeze = { down: 0.84, diag: 0.70, side: 0.42, up: 0.78, updiag: 0.66 }[key] || 0.84;
+    // 前腕：肩から盾の内側（持ち手）へ。盾の後ろに隠れる部分まで描き、
+    // 体と盾が腕でつながっていることを見せる
+    const gripX = cx2 + f * size * 0.055, gripY = cy2 + size * 0.01;
+    if (!down6 && key !== 'up' && key !== 'updiag') drawSleeve(shS[0], shS[1], gripX, gripY, size);
+    if (!down6 && (key === 'up' || key === 'updiag')) {
+      // 背面：マントの横から前腕だけ盾へ伸びる
+      drawSleeve(-f * size * 0.13, -0.44 * size, gripX, gripY, size);
+    }
     ctx.save();
     ctx.translate(cx2, cy2);
-    drawShieldShape(p.shield, size, down6 ? -0.2 : -f * 0.07);
+    const tiltS = down6 ? -0.2 : -f * (0.10 + squeeze * 0.05) + sway * 0.055;
+    drawShieldShape(p.shield, size, tiltS, { mode, f, squeeze, sway });
     ctx.restore();
+    // 指：盾の内側の縁を握る指先を表面に重ねる（貼り付け感を消す決め手）
+    if (!down6 && mode !== 'side') {
+      const edgeX = cx2 + f * size * 0.33 * squeeze * 0.5;
+      ctx.save();
+      ctx.fillStyle = '#f1d2b6';
+      ctx.strokeStyle = '#20242c'; ctx.lineWidth = size * 0.011;
+      // 手のひら（縁の裏側から回り込む部分）
+      ctx.beginPath();
+      ctx.ellipse(edgeX + f * size * 0.018, cy2 + lagY * size * 0.5, size * 0.034, size * 0.085, f * 0.18, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      for (let i = 0; i < 3; i++) {
+        const fy = cy2 - size * 0.05 + i * size * 0.048 + lagY * size * 0.5;
+        ctx.beginPath();
+        ctx.ellipse(edgeX - f * size * 0.016, fy, size * 0.038, size * 0.020, f * 0.35, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+      }
+      // 親指
+      ctx.beginPath();
+      ctx.ellipse(edgeX - f * size * 0.045, cy2 + size * 0.075, size * 0.026, size * 0.019, -f * 0.6, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
   };
   drawShield('B'); drawWeapon('B');
   ctx.drawImage(heroCanvas, -size / 2, -size * 0.97, size, size);
