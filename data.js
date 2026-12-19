@@ -3,11 +3,11 @@
 // 数値の調整は基本的にこのファイルだけで行う
 // ============================================================
 const DATA = {
-  version: '7.12',  // データのバージョン（画面右下に表示。更新したら数字を上げる）
+  version: '7.13',  // データのバージョン（画面右下に表示。更新したら数字を上げる）
 
   // テスト用（本番では false にする）
   debug: {
-    bossTest: true,     // 祠に「10階から（テスト）」ボタンを出す
+    bossTest: false, // 公開版ではテストボタンを出さない（確認したいときだけ true）     // 祠に「10階から（テスト）」ボタンを出す
     testLevel: 8,       // テストで始めるときのレベル
     testItems: ['sword_iron', 'shield_iron', 'herb_heal', 'herb_heal', 'herb_heal'], // テストで持たせるアイテム（武器・盾は装備した状態）
   },
@@ -151,7 +151,7 @@ const DATA = {
     madogiwa:  { name: 'マドギワ', sprite: 'madogiwa', symbol: 'ド', color: '#c9b083', hp: 18, atk: 3, def: 2, exp: 8, hitRate: 0.8, idle: 'slow', move: 'still', attackRate: 0.4,
                  aura: { status: 'sleep', range: 1, chance: 0.25, text: 'ぽかぽかした空気に、まぶたが重くなる……' },
                  drop: { rate: 0.12, items: ['herb_heal', 'herb_power'] } },
-    sontaku:   { name: 'ソンタク', sprite: 'sontaku', symbol: 'ソ', color: '#d4b24a', hp: 11, atk: 4, def: 1, exp: 8, hitRate: 0.88, idle: 'sway', move: 'flank',
+    sontaku:   { name: 'ソンタク', sprite: 'sontaku', symbol: 'ソ', color: '#d4b24a', hp: 11, atk: 4, def: 1, exp: 8, hitRate: 0.88, idle: 'sway', move: 'flank', swift: 0.25,
                  onHit: { status: 'confuse', rate: 0.3 },
                  drop: { rate: 0.12, items: ['herb_heal2', 'scroll_teiji', 'sand_big', 'energy'] } },
     otsubone:  { name: 'オツボネ', sprite: 'otsubone', symbol: 'オ', color: '#7b4fa0', hp: 14, atk: 4, def: 1, exp: 9, hitRate: 0.88, idle: 'breathe', move: 'territory',
@@ -184,7 +184,7 @@ const DATA = {
                   onHit: { status: 'phone', rate: 0.4 },
                   aura: { status: 'phone', range: 3, chance: 0.25, text: 'オツボネ会長の小言が聞こえてくる……' },
                   drop: { rate: 0.22, items: ['sand_big', 'energy', 'coffee', 'shield_claim'] } },
-    nabakari2:  { name: 'ナバカリ部長', sprite: 'nabakari', tint: 'hue-rotate(180deg) saturate(1.2)', symbol: 'ナ', color: '#2ea9d9', hp: 14, atk: 6, def: 1, exp: 30, hitRate: 0.88, idle: 'sway', move: 'chase',
+    nabakari2:  { name: 'ナバカリ部長', sprite: 'nabakari', tint: 'hue-rotate(180deg) saturate(1.2)', symbol: 'ナ', color: '#2ea9d9', hp: 14, atk: 6, def: 1, exp: 30, hitRate: 0.88, idle: 'sway', move: 'chase', swift: 0.3,
                   armor: 5,
                   drop: { rate: 0.22, items: ['shield_iron', 'shield_steel', 'shield_case', 'shield_file'] } },
     amakudari2: { name: 'アマクダリ顧問', sprite: 'amakudari', tint: 'hue-rotate(-40deg) saturate(1.8) brightness(1.05)', symbol: 'ア', color: '#c8a838', hp: 26, atk: 6, def: 2, exp: 25, hitRate: 0.9, idle: 'float', move: 'chase',
@@ -194,7 +194,7 @@ const DATA = {
     // ボス（spawnTable には入れない。迷宮の boss で指定する）
     // summon: 気づいてから every ターンごとに手下を呼ぶ（max 体まで）
     // reward: 倒したときのごほうび。tony = トニー、items = この中から1つ必ず落とす、revival = 初めて倒したときに進む村の復興（トニー換算）
-    boss_overtime: { name: '残業の番人', symbol: '番', color: '#c0392b', hp: 80, atk: 7, def: 3, exp: 60, hitRate: 0.9, move: 'chase',
+    boss_overtime: { name: '残業の番人', symbol: '番', color: '#c0392b', hp: 110, atk: 9, def: 4, exp: 60, hitRate: 0.9, move: 'chase',
               boss: true,
               summon: { every: 6, max: 3, ids: ['sabizan2', 'marunage'], text: '残業の番人は部下を呼んだ！' },
               reward: { tony: 300, items: ['herb_heal2', 'sword_steel', 'shield_steel', 'sand_big'], revival: 200 } },

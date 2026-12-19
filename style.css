@@ -120,6 +120,13 @@ html, body {
 }
 #log div { opacity: 0.55; }
 #log div:last-child { opacity: 1; }
+/* ログをタップすると広がって、過去のログが見られる */
+#log.expanded {
+  height: 38vh;
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+#log.expanded div { opacity: 0.85; }
 
 /* ---- 操作エリア ---- */
 #controls {

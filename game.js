@@ -2,7 +2,7 @@
 // game.js ― ゲームの仕組み（段階⑦：敵・状態異常・鍛冶屋）
 // ============================================================
 'use strict';
-const GAME_VERSION = '7.12'; // プログラムのバージョン（画面右下に表示）
+const GAME_VERSION = '7.13'; // プログラムのバージョン（画面右下に表示）
 
 // ---- 定数 ----
 const T_WALL = 0;   // 壁
@@ -50,6 +50,9 @@ const state = {
   shake: 0,         // 画面の揺れ
   animUntil: 0,     // 攻撃の演出が終わる時刻（それまでは操作を受け付けない）
   popDelay: 0,      // ダメージ数字などを出すまでの待ち時間（攻撃が当たる瞬間に合わせる）
+  inRun: false,     // 迷宮の探索中か（途中再開セーブの対象か）
+  pendingResume: false, // 起動時に途中再開データがあり、タイトル後に確認するか
+  logExpanded: false,   // ログを広げて表示しているか
 };
 let nextEnemyId = 1;
 let nextItemUid = 1;
@@ -201,7 +204,7 @@ function applyStatus(id) {
     addPopup(p.x, p.y, S.icon, '#ffd84a');
   }
   updateUI();
-  if (id === 'sleep') setTimeout(sleepTick, 250);
+  if (id === 'sleep') scheduleSleepTick(250);
 }
 function cureStatus(id, quiet) {
   const p = state.player;
@@ -211,13 +214,20 @@ function cureStatus(id, quiet) {
   return true;
 }
 // 居眠り中は、目が覚めるまで自動でターンが進む
+// （居眠りを重ねがけされても、タイマーは1本だけにする。二重に進むのを防ぐ）
+let sleepTimerOn = false;
+function scheduleSleepTick(ms) {
+  if (sleepTimerOn) return;
+  sleepTimerOn = true;
+  setTimeout(() => { sleepTimerOn = false; sleepTick(); }, ms);
+}
 function sleepTick() {
   const p = state.player;
   if (!hasStatus('sleep') || p.hp <= 0 || state.inVillage) return;
-  if (overlayOpen() || state.bagOpen) { setTimeout(sleepTick, 300); return; }
+  if (overlayOpen() || state.bagOpen) { scheduleSleepTick(300); return; }
   addLog('居眠りしている……');
   endTurn();
-  if (hasStatus('sleep')) setTimeout(sleepTick, 280);
+  if (hasStatus('sleep')) scheduleSleepTick(280);
 }
 
 // ============================================================
@@ -393,8 +403,9 @@ function buildFloor() {
 }
 
 function pickItemType() {
-  const table = DATA.dungeons[state.dungeonId].itemTable
-    .filter((s) => state.floor >= s.from && state.floor <= s.to);
+  const all = DATA.dungeons[state.dungeonId].itemTable;
+  const table = all.filter((s) => state.floor >= s.from && state.floor <= s.to);
+  if (!table.length) return all[all.length - 1].id; // 表の範囲外の階でも落ちないように
   const total = table.reduce((sum, s) => sum + s.weight, 0);
   let r = RNG() * total;
   for (const s of table) {
@@ -418,8 +429,9 @@ function roomAt(x, y) {
 // 敵の出現
 // ============================================================
 function pickEnemyType() {
-  const table = DATA.dungeons[state.dungeonId].spawnTable
-    .filter((s) => state.floor >= s.from && state.floor <= s.to);
+  const all = DATA.dungeons[state.dungeonId].spawnTable;
+  const table = all.filter((s) => state.floor >= s.from && state.floor <= s.to);
+  if (!table.length) return all[all.length - 1].id;
   const total = table.reduce((sum, s) => sum + s.weight, 0);
   let r = RNG() * total;
   for (const s of table) {
@@ -814,6 +826,7 @@ function endTurn() {
   updateUI();
 
   if (p.hp <= 0) onDeath();
+  else writeRunSave(); // 途中再開用に、毎ターン保存する
 }
 
 // ============================================================
@@ -824,7 +837,11 @@ function enemyCanSeePlayer(e) {
   if (p.hidden > 0) return false;
   const er = roomAt(e.x, e.y);
   if (er !== -1 && er === roomAt(p.x, p.y)) return true;
-  return dist(e.x, e.y, p.x, p.y) <= DATA.ai.sightRange;
+  const d = dist(e.x, e.y, p.x, p.y);
+  if (d > DATA.ai.sightRange) return false;
+  if (d <= 1) return canMove(e.x, e.y, dirTo(e.x, e.y, p.x, p.y));
+  // 壁越し・角の向こうは見えない（まっすぐ／斜めの線が通っているときだけ）
+  return clearLine(e, p, DATA.ai.sightRange);
 }
 
 function enemyAct(e) {
@@ -923,7 +940,7 @@ function enemyActInner(e) {
 
   // 逃げる敵（張りぼてがはがれた・トニーを盗んだ）、近づかれると離れる敵
   const near = dist(e.x, e.y, p.x, p.y);
-  if ((e.fleeing && e.alert > 0) || (def.move === 'keepAway' && e.alert > 0 && near <= 2 && near > 1)) {
+  if ((e.fleeing && e.alert > 0) || (def.move === 'keepAway' && e.alert > 0 && near <= 2)) {
     if (fleeStep(e)) return;
   }
 
@@ -969,9 +986,39 @@ function enemyActInner(e) {
     if (walkable(bx, by) && !isOccupied(bx, by)) { e.tx = bx; e.ty = by; }
   }
 
-  // 目的地を決める（気づいていれば主人公、そうでなければ適当な部屋）
+  // 目的地を決める
+  if (e.alert > 0 && def.move !== 'flank') {
+    if (enemyCanSeePlayer(e)) {
+      // 近づいたら、主人公の周りを囲むように各自の担当マスへ回る（全員が同じ列に並ばない）
+      const nearP = dist(e.x, e.y, p.x, p.y);
+      if (nearP <= 5 && nearP > 1 && (def.move === 'chase' || def.move === 'territory')) {
+        let placed = false;
+        for (let k = 0; k < 8; k++) {
+          const dd = (e.id + k) % 8;
+          const gx = p.x + DIRS[dd][0], gy = p.y + DIRS[dd][1];
+          if (!walkable(gx, gy)) continue;
+          if (isOccupied(gx, gy) && !(gx === e.x && gy === e.y)) continue;
+          if (gx === state.stairs.x && gy === state.stairs.y) continue;
+          e.tx = gx; e.ty = gy; placed = true; break;
+        }
+        if (!placed) { e.tx = p.x; e.ty = p.y; }
+      } else { e.tx = p.x; e.ty = p.y; }
+    } else if (e.tx !== null && e.x === e.tx && e.y === e.ty) {
+      // 見失った場所に着いたら、辺りを探し回る（その場で固まらない）
+      const rooms = state.rooms.filter((r) => !r.dummy);
+      const r = rooms[rand(0, rooms.length - 1)];
+      e.tx = rand(r.x, r.x + r.w - 1);
+      e.ty = rand(r.y, r.y + r.h - 1);
+    }
+  }
   if (e.alert <= 0) {
-    if (e.tx === null || (e.x === e.tx && e.y === e.ty) || Math.random() < 0.02) {
+    if (def.move === 'territory' && e.home !== -1) {
+      // 縄張りの敵は、見失ったら自分の部屋へ戻る
+      const r = state.rooms[e.home];
+      e.tx = r.x + Math.floor(r.w / 2);
+      e.ty = r.y + Math.floor(r.h / 2);
+      if (e.x === e.tx && e.y === e.ty) return;
+    } else if (e.tx === null || (e.x === e.tx && e.y === e.ty) || Math.random() < 0.02) {
       const rooms = state.rooms.filter((r) => !r.dummy);
       const r = rooms[rand(0, rooms.length - 1)];
       e.tx = rand(r.x, r.x + r.w - 1);
@@ -980,18 +1027,24 @@ function enemyActInner(e) {
   }
   if (e.tx === null) return;
 
-  const d = nextStepToward(e, e.tx, e.ty);
-  if (d === null) {
-    if (e.alert <= 0) e.tx = null; // 行けないなら目的地を決め直す
-    return;
-  }
-  // 縄張りの敵は、自分の部屋から出ない
-  if (def.move === 'territory' && e.home !== -1 && roomAt(e.x + DIRS[d][0], e.y + DIRS[d][1]) !== e.home) {
-    e.tx = null;
-    return;
-  }
-  e.x += DIRS[d][0];
-  e.y += DIRS[d][1];
+  const stepOnce = () => {
+    const d = nextStepToward(e, e.tx, e.ty);
+    if (d === null) {
+      if (e.alert <= 0) e.tx = null; // 行けないなら目的地を決め直す
+      return false;
+    }
+    // 縄張りの敵は、自分の部屋から出ない
+    if (def.move === 'territory' && e.home !== -1 && roomAt(e.x + DIRS[d][0], e.y + DIRS[d][1]) !== e.home) {
+      e.tx = null;
+      return false;
+    }
+    e.x += DIRS[d][0];
+    e.y += DIRS[d][1];
+    return true;
+  };
+  if (!stepOnce()) return;
+  // 身軽な敵は、離れているときだけ、ときどきもう1歩進む（攻撃は1回だけ）
+  if (def.swift && e.alert > 0 && dist(e.x, e.y, p.x, p.y) > 2 && Math.random() < def.swift) stepOnce();
 }
 
 // 主人公から離れる方向へ1歩。動けたら true
@@ -1001,6 +1054,7 @@ function fleeStep(e) {
   for (let d = 0; d < 8; d++) {
     const nx = e.x + DIRS[d][0], ny = e.y + DIRS[d][1];
     if (!canMove(e.x, e.y, d) || isOccupied(nx, ny)) continue;
+    if (nx === state.stairs.x && ny === state.stairs.y) continue;
     const nd = dist(nx, ny, p.x, p.y);
     if (nd > bestD) { bestD = nd; best = d; }
   }
@@ -1034,17 +1088,22 @@ function nextStepToward(e, tx, ty) {
   const queue = [start];
   let found = -1;
   let head = 0;
-  while (head < queue.length && head < 900) {
+  const cap = W * DATA.map.height;
+  while (head < queue.length && head < cap) {
     const cur = queue[head++];
     const cx = cur % W, cy = Math.floor(cur / W);
     if (cx === tx && cy === ty) { found = cur; break; }
-    for (let d = 0; d < 8; d++) {
+    // 同じ距離の道が複数あるとき、敵ごとに選ぶ向きをずらす（全員が同じ列に並ばない）
+    const rot = (e.id + state.turn) % 8;
+    for (let k = 0; k < 8; k++) {
+      const d = (rot + k) % 8;
       if (!canMove(cx, cy, d)) continue;
       const nx = cx + DIRS[d][0], ny = cy + DIRS[d][1];
       const ni = idx(nx, ny);
       if (prev[ni] !== -1) continue;
       const isGoal = nx === tx && ny === ty;
       if (!isGoal && isOccupied(nx, ny)) continue;
+      if (!isGoal && nx === state.stairs.x && ny === state.stairs.y) continue; // 階段をふさがない
       prev[ni] = cur;
       queue.push(ni);
     }
@@ -1144,6 +1203,15 @@ function applyOnHit(e) {
 function askStairs() {
   const dungeon = DATA.dungeons[state.dungeonId];
   if (state.portal) {
+    const bossAlive = state.enemies.some((e) => DATA.enemies[e.type].boss);
+    if (bossAlive) {
+      showOverlay(
+        '帰還の魔法陣',
+        '魔法陣は封じられている。<br>ボスを倒さないと帰れない！',
+        [{ label: 'そのまま', primary: true, onClick: () => { hideOverlay(); addLog('魔法陣の上にいる。'); } }]
+      );
+      return;
+    }
     showOverlay(
       '帰還の魔法陣',
       'この魔法陣に乗れば、地上へ帰れる。<br>帰りますか？',
@@ -1167,6 +1235,11 @@ function askStairs() {
 
 function descend() {
   const dungeon = DATA.dungeons[state.dungeonId];
+  // ボスが生きている間は、魔法陣から帰れない（決定ボタンから直接降りる場合も含む）
+  if (state.portal && state.enemies.some((e) => DATA.enemies[e.type].boss)) {
+    addLog('魔法陣は封じられている。ボスを倒さないと帰れない！');
+    return;
+  }
   if (state.portal || (dungeon.floors && state.floor >= dungeon.floors)) {
     survive('踏破');
     return;
@@ -1175,6 +1248,7 @@ function descend() {
   generateFloor();
   addLog(`${state.floor}階に降りた。`);
   updateUI();
+  writeRunSave();
 }
 
 function createPlayer() {
@@ -1212,7 +1286,9 @@ function startDungeon(carried, opts) {
   state.bag = [];
   state.runTony = 0;
   state.deathCause = '';
-  setupUnknownNames();
+  // 今日の迷宮は、未識別の見た目も全員同じにする
+  if (DATA.dungeons[state.dungeonId].daily) withSeed(dateSeed(state.dailyKey) + 424243, setupUnknownNames);
+  else setupUnknownNames();
   // 持ち込んだアイテム。正体が分かっているものは、この迷宮でも最初から識別済み
   for (const x of carried || []) {
     const item = { uid: nextItemUid++, id: x.id };
@@ -1239,10 +1315,12 @@ function startDungeon(carried, opts) {
   generateFloor();
   addLog(`${DATA.dungeons[state.dungeonId].name}に入った。${state.test ? '（テスト）' : ''}`);
   updateUI();
+  writeRunSave();
 }
 
 // 力尽きた：糸が残っていれば復活を確認する
 function onDeath() {
+  clearRunSave(); // 力尽きたら途中再開データは消える（復活を選ぶ前に閉じても、持ち物は失う）
   releaseStick();
   closeBag();
   const p = state.player;
@@ -1296,7 +1374,7 @@ function showDeathResult(recovered) {
   const p = state.player;
   const lost = state.runTony > 0 ? `拾った${state.runTony}トニーと持ち物は失った` : '持ち物はすべて失った';
   const buttons = [];
-  if (!recovered && state.bag.length > 0) {
+  if (!recovered && !state.test && state.bag.length > 0) { // テスト開始の持ち物は回収できない
     buttons.push({ label: '遺品を1つ回収する（広告）', primary: true, onClick: () => {
       hideOverlay();
       watchAd(chooseRelic, showDeathResult, { title: '遺品回収', line: DATA.aria.relic });
@@ -1328,6 +1406,7 @@ function chooseRelic() {
 
 // 生還：帰ってきた時刻で評価する
 function survive(how) {
+  clearRunSave();
   releaseStick();
   closeBag();
   hideOverlay();
@@ -1347,16 +1426,15 @@ function survive(how) {
   const M = DATA.tony.mult;
   const phase = p.clock <= C.overtime ? 'ontime' : p.clock < C.lastTrain ? 'overtime' : 'late';
   const multName = { ontime: '定時退社', overtime: '残業', late: '終電後' }[phase];
-  const earned = Math.floor(state.runTony * M[phase]);
+  const earned = state.test ? 0 : Math.floor(state.runTony * M[phase]); // テスト開始では報酬なし
   save.tony += earned;
   // 持ち物は倉庫へ（入りきらない分は売る）。今日の迷宮はトニーだけ
   const daily = !!dungeon.daily;
-  const count = daily ? 0 : state.bag.length;
+  const count = (daily || state.test) ? 0 : state.bag.length;
   let soldTony = 0;
-  if (!daily) for (const item of state.bag) soldTony += storeFromRun(item);
+  if (!daily && !state.test) for (const item of state.bag) soldTony += storeFromRun(item);
   save.tony += soldTony;
   if (!dungeon.daily && !state.test) save.cleared[state.dungeonId] = true;
-  if (state.test) save.cleared[state.dungeonId] = true; // テストでも今日の迷宮を確認できるように
   const isNew = daily ? recordDaily() : false;
   writeSave();
 
@@ -1729,6 +1807,17 @@ function throwItem(item) {
       } else if (r === 'hit' && !e.doomed) {
         addLog(`${name}が${edef.name}に当たった。${dmg}のダメージ。`);
       }
+      // 投げた武器・盾は消えずに、その場（埋まっていれば周り）に落ちる
+      if (def.cat === 'weapon' || def.cat === 'shield') {
+        const spots = [[x, y], ...DIRS.map(([ddx, ddy]) => [x + ddx, y + ddy])];
+        for (const [sx2, sy2] of spots) {
+          if (!walkable(sx2, sy2) || floorItemAt(sx2, sy2) || enemyAt(sx2, sy2)) continue;
+          if (sx2 === state.stairs.x && sy2 === state.stairs.y) continue;
+          if (sx2 === p.x && sy2 === p.y) continue;
+          state.floorItems.push({ x: sx2, y: sy2, item });
+          break;
+        }
+      }
       return;
     }
   }
@@ -1793,18 +1882,21 @@ function closeBag() {
 function bagActionDone(usedTurn) {
   closeBag();
   if (usedTurn) endTurn();
-  else updateUI();
+  else { updateUI(); writeRunSave(); }
 }
 
 function renderBag() {
   const oracleMode = state.bagMode === 'oracle';
   const identifyMode = state.bagMode === 'identify' || oracleMode;
   $('bag-title').textContent = identifyMode ? 'どれを識別する？' : `持ち物（${state.bag.length}/${DATA.bag.size}）`;
-  $('bag-stats').textContent = `攻撃 ${playerAtk()}　防御 ${playerDef()}`;
+  $('bag-stats').textContent = `HP ${state.player.hp}/${state.player.maxHp}　${formatClock(state.player.clock)}　攻撃 ${playerAtk()}　防御 ${playerDef()}`;
 
   const list = $('bag-list');
   list.innerHTML = '';
-  const items = identifyMode ? state.bag.filter((x) => !isKnown(x.id)) : state.bag;
+  const catOrder = { weapon: 0, shield: 1, throw: 2, herb: 3, scroll: 4, time: 5, drink: 6, thread: 7 };
+  const items = (identifyMode ? state.bag.filter((x) => !isKnown(x.id)) : [...state.bag])
+    .sort((a, b) => (isEquipped(b) - isEquipped(a)) ||
+      ((catOrder[itemDef(a).cat] ?? 9) - (catOrder[itemDef(b).cat] ?? 9)));
   if (items.length === 0) {
     list.innerHTML = '<div class="bag-empty">何も持っていない</div>';
   }
@@ -1906,9 +1998,10 @@ function loadSave() {
   try {
     const s = JSON.parse(localStorage.getItem(SAVE_KEY));
     if (s) {
-      save.tony = s.tony || 0;
-      save.revival = s.revival || 0;
-      save.revivalProgress = s.revivalProgress || 0;
+      const num = (v) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+      save.tony = num(s.tony);
+      save.revival = Math.min(num(s.revival), DATA.village.revival.length);
+      save.revivalProgress = num(s.revivalProgress);
       save.cleared = s.cleared || {};
       save.bossBeaten = s.bossBeaten || {};
       save.daily = s.daily || null;
@@ -1998,7 +2091,11 @@ function addToList(list, x) {
 function sellPrice(x) {
   if (x.unk) return DATA.village.unknownSell;
   const def = DATA.items[x.id];
-  return Math.floor((def.price || 0) * (x.count || 1) * DATA.village.sellRate);
+  // 鍛えた分も売値に反映する（+n の価値は鍛冶費用の半分ほど。錆びていると下がる）
+  const plus = x.plus || 0;
+  const plusValue = plus > 0 ? DATA.smith.costBase * plus * plus * DATA.village.sellRate
+    : plus * DATA.smith.costBase * DATA.village.sellRate;
+  return Math.max(1, Math.floor((def.price || 0) * (x.count || 1) * DATA.village.sellRate + plusValue));
 }
 // 迷宮から持ち帰ったアイテムを倉庫へ。入りきらなければ売って、その額を返す
 function storeFromRun(item) {
@@ -2018,12 +2115,130 @@ function storedName(x) {
   return name + (x.count ? `（${x.count}）` : '');
 }
 
+
+// ============================================================
+// 途中再開セーブ（迷宮の中で閉じても、続きから遊べる）
+// 探索中は毎ターン保存し、生還・力尽きたときに消す。
+// テスト開始と、村にいる間は保存しない。
+// ============================================================
+const RUN_KEY = 'teijiDungeonRun';
+function writeRunSave() {
+  if (!state.inRun || state.test || state.inVillage) return;
+  const p = state.player;
+  if (!p || p.hp <= 0 || !state.map) return;
+  try {
+    localStorage.setItem(RUN_KEY, JSON.stringify({
+      v: 1,
+      dungeonId: state.dungeonId,
+      dailyKey: state.dailyKey,
+      floor: state.floor,
+      turn: state.turn,
+      map: state.map.map((row) => Array.from(row)),
+      rooms: state.rooms,
+      explored: Array.from(state.explored),
+      visible: Array.from(state.visible),
+      stairs: state.stairs,
+      portal: state.portal,
+      sensed: state.sensed,
+      player: Object.assign({}, p, {
+        weapon: p.weapon ? p.weapon.uid : null,
+        shield: p.shield ? p.shield.uid : null,
+        quiver: p.quiver ? p.quiver.uid : null,
+        atkT: 0, kb: 0, hurt: 0, hop: 0,
+      }),
+      bag: state.bag,
+      enemies: state.enemies.map((e) => Object.assign({}, e, { atkT: 0, kb: 0, flash: 0, hop: 0 })),
+      floorItems: state.floorItems,
+      identified: [...state.identified],
+      looks: state.looks,
+      runTony: state.runTony,
+      threadsUsed: state.threadsUsed,
+      logs: state.logs,
+      nextEnemyId, nextItemUid,
+    }));
+  } catch (err) { /* 保存できない環境でも遊べる */ }
+}
+function clearRunSave() {
+  state.inRun = false;
+  try { localStorage.removeItem(RUN_KEY); } catch (err) { /* 何もしない */ }
+}
+// 保存データがあれば読み込んで状態を復元し、true を返す
+function restoreRunSave() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(RUN_KEY)); } catch (err) { s = null; }
+  if (!s || s.v !== 1 || !DATA.dungeons[s.dungeonId] || DATA.dungeons[s.dungeonId].locked) return false;
+  // 今日の迷宮は、日付が変わっていたら再開できない（挑戦回数は消費済み）
+  if (DATA.dungeons[s.dungeonId].daily && s.dailyKey !== todayKey()) { clearRunSave(); return false; }
+  const itemOk = (x) => x && DATA.items[x.id];
+  if (!Array.isArray(s.map) || !s.player || !(s.player.hp > 0)) return false;
+  if (!Array.isArray(s.bag) || !s.bag.every(itemOk)) return false;
+  if (!Array.isArray(s.enemies) || !s.enemies.every((e) => DATA.enemies[e.type])) return false;
+  if (!Array.isArray(s.floorItems) || !s.floorItems.every((f) => itemOk(f.item))) return false;
+
+  state.dungeonId = s.dungeonId;
+  state.dailyKey = s.dailyKey;
+  state.floor = s.floor;
+  state.turn = s.turn || 0;
+  state.map = s.map.map((row) => Uint8Array.from(row));
+  state.rooms = s.rooms;
+  state.explored = Uint8Array.from(s.explored);
+  state.visible = Uint8Array.from(s.visible);
+  state.stairs = s.stairs;
+  state.portal = !!s.portal;
+  state.sensed = !!s.sensed;
+  state.bag = s.bag;
+  state.player = s.player;
+  const byUid = (uid) => state.bag.find((x) => x.uid === uid) || null;
+  state.player.weapon = byUid(s.player.weapon);
+  state.player.shield = byUid(s.player.shield);
+  state.player.quiver = byUid(s.player.quiver);
+  state.player.rx = state.player.x;
+  state.player.ry = state.player.y;
+  state.enemies = s.enemies;
+  for (const e of state.enemies) { e.rx = e.x; e.ry = e.y; }
+  state.floorItems = s.floorItems;
+  state.identified = new Set(s.identified || []);
+  state.looks = s.looks || {};
+  state.runTony = s.runTony || 0;
+  state.threadsUsed = s.threadsUsed || 0;
+  state.logs = s.logs || [];
+  state.popups = [];
+  state.effects = [];
+  state.corpses = [];
+  state.test = false;
+  state.inRun = true;
+  nextEnemyId = s.nextEnemyId || (Math.max(0, ...state.enemies.map((e) => e.id)) + 1);
+  nextItemUid = s.nextItemUid || (Math.max(0, ...state.bag.map((x) => x.uid)) + 1);
+  buildTerrain();
+  updateVisibility();
+  return true;
+}
+// タイトルのあと、続きから遊ぶか確認する
+function askResume() {
+  const dg = DATA.dungeons[state.dungeonId];
+  showOverlay(
+    '途中から再開しますか？',
+    `${dg.name}　${state.floor}階　${formatClock(state.player.clock)}<br>Lv${state.player.level}　HP ${state.player.hp}/${state.player.maxHp}`,
+    [
+      { label: '続きから遊ぶ', primary: true, onClick: () => {
+        hideOverlay();
+        addLog('途中から再開した。');
+        updateUI();
+        if (hasStatus('sleep')) scheduleSleepTick(300);
+      } },
+      { label: 'あきらめて村へ戻る', onClick: () => { clearRunSave(); openVillage(); } },
+    ],
+    true
+  );
+}
+
 // ============================================================
 // 村
 // ============================================================
 const village = { tab: 'shrine', shopMode: 'buy', msg: '' };
 
 function openVillage() {
+  state.inRun = false;
   hideOverlay();
   releaseStick();
   closeBag();
@@ -2046,6 +2261,7 @@ function depart(id, opts) {
   }
   if (dungeon.daily) dailyState().tries++;
   writeSave();
+  state.inRun = !(opts && opts.test);
   state.inVillage = false;
   $('village').classList.add('hidden');
   startDungeon(carried, opts);
@@ -2198,6 +2414,8 @@ function vStorage(panel) {
   const carry = vList(panel, '何も持っていかない');
   for (const x of save.carry) {
     vRow(carry, x, '戻す', () => {
+      const merges = x.count && save.storage.some((y) => y.id === x.id && !y.unk);
+      if (!merges && save.storage.length >= DATA.village.storageSize) { vMsg('倉庫がいっぱいだ。'); return; }
       save.carry = save.carry.filter((y) => y !== x);
       addToList(save.storage, x);
       writeSave();
@@ -2208,11 +2426,12 @@ function vStorage(panel) {
   vHead(panel, `倉庫（${save.storage.length}/${DATA.village.storageSize}）　タップで持ち込みへ`);
   const store = vList(panel, '倉庫は空っぽ');
   for (const x of save.storage) {
-    const full = save.carry.length >= DATA.bag.size;
+    const merges = x.count && save.carry.some((y) => y.id === x.id && !y.unk);
+    const full = save.carry.length >= DATA.bag.size && !merges;
     vRow(store, x, '持っていく', () => {
       if (full) { vMsg(`一度に持ち込めるのは${DATA.bag.size}個まで。`); return; }
       save.storage = save.storage.filter((y) => y !== x);
-      save.carry.push(x);
+      addToList(save.carry, x);
       writeSave();
       vMsg(`${storedName(x)}を持ち込みに入れた。`);
     }, full);
@@ -2366,7 +2585,10 @@ function closeTitle() {
   const t = $('title');
   if (t.classList.contains('leaving')) return;
   t.classList.add('leaving');
-  setTimeout(() => t.classList.add('hidden'), 450);
+  setTimeout(() => {
+    t.classList.add('hidden');
+    if (state.pendingResume) { state.pendingResume = false; askResume(); }
+  }, 450);
 }
 $('title').addEventListener('pointerdown', (e) => { e.preventDefault(); closeTitle(); });
 
@@ -2375,8 +2597,14 @@ $('title').addEventListener('pointerdown', (e) => { e.preventDefault(); closeTit
 // ============================================================
 function addLog(msg) {
   state.logs.push(msg);
-  if (state.logs.length > 3) state.logs.shift();
-  $('log').innerHTML = state.logs.map((m) => `<div>${m}</div>`).join('');
+  if (state.logs.length > 30) state.logs.shift();
+  renderLog();
+}
+function renderLog() {
+  const show = state.logExpanded ? state.logs : state.logs.slice(-3);
+  $('log').innerHTML = show.map((m) => `<div>${m}</div>`).join('');
+  $('log').classList.toggle('expanded', state.logExpanded);
+  $('log').scrollTop = $('log').scrollHeight;
 }
 
 function addPopup(x, y, text, color) {
@@ -2705,8 +2933,15 @@ function render() {
   const y1 = Math.min(DATA.map.height - 1, Math.ceil((camY + h) / ts) + 1);
 
   if (terrainCanvas) {
-    // 事前に描いた地形を、カメラ位置に合わせて貼る
-    ctx.drawImage(terrainCanvas, -camX, -camY, DATA.map.width * ts, DATA.map.height * ts);
+    // 事前に描いた地形のうち、画面に見える部分だけを貼る（全体を毎フレーム縮小しない）
+    const tScale = terrainCanvas.width / (DATA.map.width * ts);
+    const vx0 = Math.max(0, camX), vy0 = Math.max(0, camY);
+    const vx1 = Math.min(DATA.map.width * ts, camX + w), vy1 = Math.min(DATA.map.height * ts, camY + h);
+    if (vx1 > vx0 && vy1 > vy0) {
+      ctx.drawImage(terrainCanvas,
+        vx0 * tScale, vy0 * tScale, (vx1 - vx0) * tScale, (vy1 - vy0) * tScale,
+        vx0 - camX, vy0 - camY, vx1 - vx0, vy1 - vy0);
+    }
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         const i = idx(x, y);
@@ -2937,7 +3172,7 @@ function drawEnemySprite(e, sx, sy, ts) {
   ctx.fill();
   // 攻撃を受けた直後は白く光らせる
   if (e.flash > 0) {
-    flashCanvas.width = src.width; flashCanvas.height = src.height;
+    if (flashCanvas.width !== src.width || flashCanvas.height !== src.height) { flashCanvas.width = src.width; flashCanvas.height = src.height; }
     flashCtx.globalCompositeOperation = 'source-over';
     flashCtx.drawImage(src, 0, 0);
     flashCtx.globalCompositeOperation = 'source-atop';
@@ -2994,7 +3229,7 @@ function drawEnemy(e, sx, sy, ts) {
 // 攻撃の動き（踏み込み）とのけぞりの位置ずれ
 function animOffset(o, ts) {
   let ox = 0, oy = 0;
-  if (o.atkT) {
+  if (o.atkT && o.atkDir !== undefined) {
     const a = attackOffset(o.atkT) * ts;
     ox += DIRS[o.atkDir][0] * a; oy += DIRS[o.atkDir][1] * a;
   }
@@ -3006,7 +3241,7 @@ function animOffset(o, ts) {
 }
 // 踏み込むときの体の傾き（ラジアン）
 function attackLean(o) {
-  if (!o.atkT) return 0;
+  if (!o.atkT || o.atkDir === undefined) return 0;
   const a = attackOffset(o.atkT) / DATA.view.anim.reach;
   const dx = DIRS[o.atkDir][0] || (o.atkDir === 2 ? 0.3 : -0.3);
   return a * dx * DATA.view.anim.lean;
@@ -3169,11 +3404,311 @@ function heroAnimFrame(p, hurt) {
   const sec = (DATA.view.hero.sheets && DATA.view.hero.sheets.idleSec) || 1.6;
   return Math.floor(performance.now() / (sec * 1000)) % 2 === 0 ? 0 : 7;
 }
-const tintCanvas = document.createElement('canvas');
-const tintCtx = tintCanvas.getContext('2d');
+function heroReady(dir) {
+  const [key] = HERO_FRAMES[dir === undefined ? 2 : dir];
+  const sheet = heroSheet[key];
+  if (sheet && sheet.complete && sheet.naturalWidth > 0) return true;
+  const img = heroImg[key];
+  return !!(img && img.complete && img.naturalWidth > 0);
+}
+// 主人公の絵のキャッシュ（向き・コマ・反転・ダメージの赤みごとに使い回す）
+const heroTintCache = new Map();
+function heroTinted(key, flip, useAnim, frame, hurt, px) {
+  const hurtBucket = Math.round(Math.max(0, Math.min(1, hurt)) * 5);
+  const cacheKey = `${key}|${flip ? 1 : 0}|${useAnim ? frame : 's'}|${hurtBucket}|${px}`;
+  const hit = heroTintCache.get(cacheKey);
+  if (hit) return hit;
+  const c = document.createElement('canvas');
+  c.width = px; c.height = px;
+  const g2 = c.getContext('2d');
+  if (flip) { g2.translate(px, 0); g2.scale(-1, 1); }
+  if (useAnim) g2.drawImage(heroSheet[key], frame * 256, 0, 256, 256, 0, 0, px, px);
+  else g2.drawImage(heroImg[key], 0, 0, px, px);
+  g2.setTransform(1, 0, 0, 1, 0, 0);
+  if (hurtBucket > 0) {
+    g2.globalCompositeOperation = 'source-atop';
+    g2.fillStyle = `rgba(255,40,40,${(hurtBucket / 5) * 0.6})`;
+    g2.fillRect(0, 0, px, px);
+  }
+  if (heroTintCache.size > 120) heroTintCache.clear();
+  heroTintCache.set(cacheKey, c);
+  return c;
+}
 
-function heroReady() {
-  return Object.values(heroImg).every((img) => img.complete && img.naturalWidth > 0);
+// ============================================================
+// 装備の描画（主人公専用の絵として描く）
+// メニュー用アイコンを貼ると、大きさ・角度・光の当たり方が主人公と合わず浮いて見える。
+// そのため装備は、主人公と同じ太い輪郭・平たい塗りで、その場で描く。
+// 握り位置は主人公の拳の位置に合わせ、袖と拳を重ねて「持っている」ように見せる。
+// ============================================================
+const EQUIP_PALETTES = {
+  bokuto:          { blade: '#c99a5b', bladeDark: '#a87c42', guard: '#8a6238', grip: '#6e4a26' },
+  sword_copper:    { blade: '#e0a06a', bladeDark: '#b97a45', guard: '#8a5a30', grip: '#5a3a22' },
+  sword_iron:      { blade: '#cfd6de', bladeDark: '#98a2ae', guard: '#7a5a34', grip: '#4a3421' },
+  sword_steel:     { blade: '#e8f0f8', bladeDark: '#aebfd2', guard: '#3c4a5e', grip: '#26304a' },
+  sword_president: { blade: '#ffe9a8', bladeDark: '#d9b45a', guard: '#b8860b', grip: '#7a2432' },
+  sword_norust:    { blade: '#d8e6e2', bladeDark: '#9fb8b2', guard: '#4a7a72', grip: '#2e4a44' },
+  sword_teiji:     { blade: '#cfe8ff', bladeDark: '#8fb8d9', guard: '#e8c35a', grip: '#26304a' },
+  sword_zangyo:    { blade: '#d9d2e8', bladeDark: '#9a8fb8', guard: '#2b2735', grip: '#17131f' },
+  hammer_hanko:    { blade: '#8a6238', bladeDark: '#6e4a26', guard: '#c0392b', grip: '#5a3a22' },
+  sword_keihi:     { blade: '#d8e2c8', bladeDark: '#a8b88f', guard: '#e8c35a', grip: '#4a5a34' },
+  shield_wood:      { face: '#b98a56', faceDark: '#8f683c', rim: '#6e4a26', emblem: '#8f683c' },
+  shield_iron:      { face: '#b9c2cc', faceDark: '#828e9c', rim: '#5a6572', emblem: '#e8edf2' },
+  shield_steel:     { face: '#d5e2ee', faceDark: '#9db2c6', rim: '#3c4a5e', emblem: '#ffffff' },
+  shield_president: { face: '#f2d98a', faceDark: '#c9a24d', rim: '#8a6a1e', emblem: '#7a2432' },
+  shield_silent:    { face: '#8fa3c8', faceDark: '#64769c', rim: '#3c4a6e', emblem: '#ffe9a8' },
+  shield_alarm:     { face: '#f4efe2', faceDark: '#d9d2c0', rim: '#c0392b', emblem: '#2b2735' },
+  shield_case:      { face: '#5a4632', faceDark: '#3e2f20', rim: '#2b1f14', emblem: '#e8c35a' },
+  shield_claim:     { face: '#c8d8e8', faceDark: '#94aec6', rim: '#4a6a8a', emblem: '#c0392b' },
+  shield_file:      { face: '#e8dca8', faceDark: '#c9b878', rim: '#8a7a4a', emblem: '#7a2432' },
+  shield_paid:      { face: '#a8d8b9', faceDark: '#74b28c', rim: '#3e7a56', emblem: '#ffffff' },
+};
+function equipPalette(item) {
+  return EQUIP_PALETTES[item.id] || { blade: '#cfd6de', bladeDark: '#98a2ae', guard: '#7a5a34', grip: '#4a3421', face: '#b9c2cc', faceDark: '#828e9c', rim: '#5a6572', emblem: '#fff' };
+}
+// 武器を描く。原点 = 握っている拳の中心、刃は上（-Y）方向。rot で傾ける
+function drawWeaponShape(item, size, rot) {
+  const pal = equipPalette(item);
+  const u = size; // 単位
+  ctx.save();
+  ctx.rotate(rot);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  if ((item.plus || 0) >= 5) { ctx.shadowColor = 'rgba(232,195,90,0.8)'; ctx.shadowBlur = u * 0.05; }
+  const outline = '#20242c';
+  if (item.id === 'hammer_hanko') {
+    // ハンコハンマー：柄＋大きな頭
+    ctx.fillStyle = pal.bladeDark;
+    ctx.strokeStyle = outline; ctx.lineWidth = u * 0.014;
+    ctx.beginPath(); ctx.roundRect(-u * 0.026, -u * 0.42, u * 0.052, u * 0.5, u * 0.02); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#d9c8a8';
+    ctx.beginPath(); ctx.roundRect(-u * 0.13, -u * 0.56, u * 0.26, u * 0.17, u * 0.035); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = pal.guard;
+    ctx.beginPath(); ctx.arc(0, -u * 0.475, u * 0.045, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = `bold ${Math.round(u * 0.055)}px sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('判', 0, -u * 0.472);
+    ctx.restore();
+    return;
+  }
+  const isKatana = item.id === 'sword_zangyo';
+  const isBokuto = item.id === 'bokuto';
+  const L = u * (isBokuto ? 0.5 : 0.56);       // 刃の長さ
+  const W = u * (isBokuto ? 0.062 : 0.058);    // 刃の幅
+  const curve = isKatana ? u * 0.07 : 0;       // 刀の反り
+  // 刃（左半分を明るく、右半分を暗くして、光の向きを主人公とそろえる）
+  const bladePath = (side) => {
+    ctx.beginPath();
+    ctx.moveTo(0, -u * 0.03);
+    ctx.quadraticCurveTo(side * W / 2 + curve * 0.4, -L * 0.55, side * W * 0.28 + curve, -L * 0.82);
+    ctx.quadraticCurveTo(side * W * 0.12 + curve, -L * 0.94, curve, -L);
+    ctx.lineTo(0, -u * 0.03);
+    ctx.closePath();
+  };
+  ctx.strokeStyle = outline; ctx.lineWidth = u * 0.013;
+  ctx.fillStyle = pal.blade; bladePath(-1); ctx.fill();
+  ctx.fillStyle = pal.bladeDark; bladePath(1); ctx.fill();
+  // 輪郭と中心の稜線
+  ctx.beginPath();
+  ctx.moveTo(-W / 2, -u * 0.03);
+  ctx.quadraticCurveTo(-W / 2 + curve * 0.4, -L * 0.55, -W * 0.28 + curve, -L * 0.82);
+  ctx.quadraticCurveTo(-W * 0.12 + curve, -L * 0.94, curve, -L);
+  ctx.quadraticCurveTo(W * 0.12 + curve, -L * 0.94, W * 0.28 + curve, -L * 0.82);
+  ctx.quadraticCurveTo(W / 2 + curve * 0.4, -L * 0.55, W / 2, -u * 0.03);
+  ctx.closePath(); ctx.stroke();
+  ctx.strokeStyle = 'rgba(32,36,44,0.35)'; ctx.lineWidth = u * 0.008;
+  ctx.beginPath(); ctx.moveTo(0, -u * 0.05);
+  ctx.quadraticCurveTo(curve * 0.5, -L * 0.55, curve, -L * 0.96); ctx.stroke();
+  if (isBokuto) {
+    ctx.strokeStyle = 'rgba(110,74,38,0.6)';
+    ctx.beginPath(); ctx.moveTo(-W * 0.2, -L * 0.2); ctx.lineTo(-W * 0.15, -L * 0.75); ctx.stroke();
+  }
+  // 錆び（強化値がマイナスのとき）
+  if ((item.plus || 0) < 0) {
+    ctx.fillStyle = 'rgba(138,75,42,0.85)';
+    for (const [rx, ry, rr] of [[-0.012, -0.2, 0.016], [0.014, -0.34, 0.013], [-0.006, -0.44, 0.011]]) {
+      ctx.beginPath(); ctx.arc(rx * u + curve * 0.5, ry * u, rr * u, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  // つば（鍔）
+  if (!isBokuto) {
+    ctx.fillStyle = pal.guard;
+    ctx.strokeStyle = outline; ctx.lineWidth = u * 0.012;
+    ctx.beginPath(); ctx.roundRect(-u * 0.085, -u * 0.045, u * 0.17, u * 0.038, u * 0.016); ctx.fill(); ctx.stroke();
+    if (item.id === 'sword_keihi') {
+      ctx.fillStyle = '#f2c94c';
+      ctx.beginPath(); ctx.arc(0, -u * 0.026, u * 0.032, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+  }
+  // 柄（拳に隠れる部分）と柄頭
+  ctx.fillStyle = pal.grip;
+  ctx.strokeStyle = outline; ctx.lineWidth = u * 0.012;
+  ctx.beginPath(); ctx.roundRect(-u * 0.027, -u * 0.01, u * 0.054, u * 0.1, u * 0.018); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = u * 0.009;
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.moveTo(-u * 0.024, u * (0.012 + i * 0.026));
+    ctx.lineTo(u * 0.024, u * (0.028 + i * 0.026));
+    ctx.stroke();
+  }
+  ctx.fillStyle = pal.guard;
+  ctx.strokeStyle = outline;
+  ctx.beginPath(); ctx.arc(0, u * 0.1, u * 0.034, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+// 盾を描く。原点 = 盾の中心
+function drawShieldShape(item, size, tilt) {
+  const pal = equipPalette(item);
+  const u = size;
+  const W = u * 0.345, H = u * 0.41;
+  ctx.save();
+  ctx.rotate(tilt);
+  ctx.lineJoin = 'round';
+  if ((item.plus || 0) >= 5) { ctx.shadowColor = 'rgba(232,195,90,0.8)'; ctx.shadowBlur = u * 0.05; }
+  const outline = '#20242c';
+  const grad = ctx.createLinearGradient(-W / 2, -H / 2, W / 2, H / 2);
+  grad.addColorStop(0, pal.face);
+  grad.addColorStop(1, pal.faceDark);
+  ctx.strokeStyle = outline; ctx.lineWidth = u * 0.015;
+
+  if (item.id === 'shield_case') {
+    // アタッシュケース
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.roundRect(-W / 2, -H * 0.38, W, H * 0.76, u * 0.04); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = pal.rim; ctx.lineWidth = u * 0.03;
+    ctx.beginPath(); ctx.moveTo(-W / 2, -H * 0.05); ctx.lineTo(W / 2, -H * 0.05); ctx.stroke();
+    ctx.strokeStyle = outline; ctx.lineWidth = u * 0.02;
+    ctx.beginPath(); ctx.arc(0, -H * 0.38, u * 0.07, Math.PI, 0); ctx.stroke();
+    ctx.fillStyle = pal.emblem;
+    ctx.beginPath(); ctx.roundRect(-u * 0.035, -H * 0.1, u * 0.07, u * 0.06, u * 0.012); ctx.fill();
+    ctx.restore(); return;
+  }
+  if (item.id === 'shield_file') {
+    // 分厚いファイル（紙の束）
+    for (let i = 2; i >= 0; i--) {
+      ctx.fillStyle = i === 0 ? grad : '#f4efe2';
+      ctx.strokeStyle = outline; ctx.lineWidth = u * 0.012;
+      ctx.beginPath(); ctx.roundRect(-W / 2 + i * u * 0.018, -H / 2 + i * u * 0.014, W, H, u * 0.025); ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = pal.rim;
+    ctx.fillRect(-W / 2, -H / 2, u * 0.055, H);
+    ctx.fillStyle = pal.emblem;
+    ctx.beginPath(); ctx.arc(u * 0.03, -H * 0.18, u * 0.045, 0, Math.PI * 2); ctx.fill();
+    ctx.restore(); return;
+  }
+  if (item.id === 'shield_alarm') {
+    // 目覚まし時計
+    ctx.fillStyle = pal.rim;
+    for (const s of [-1, 1]) {
+      ctx.beginPath(); ctx.arc(s * W * 0.34, -H * 0.42, u * 0.07, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(0, 0, W * 0.52, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = pal.rim; ctx.lineWidth = u * 0.045;
+    ctx.beginPath(); ctx.arc(0, 0, W * 0.47, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = pal.emblem; ctx.lineWidth = u * 0.02; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -W * 0.3); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(W * 0.22, W * 0.1); ctx.stroke();
+    ctx.fillStyle = pal.emblem;
+    ctx.beginPath(); ctx.arc(0, 0, u * 0.022, 0, Math.PI * 2); ctx.fill();
+    ctx.restore(); return;
+  }
+
+  // 通常の盾（ヒーター型）
+  const shieldPath = (inset) => {
+    const w = W / 2 - inset, h = H / 2 - inset;
+    ctx.beginPath();
+    ctx.moveTo(-w, -h + u * 0.03);
+    ctx.quadraticCurveTo(0, -h - u * 0.035, w, -h + u * 0.03);
+    ctx.quadraticCurveTo(w, h * 0.25, 0, h);
+    ctx.quadraticCurveTo(-w, h * 0.25, -w, -h + u * 0.03);
+    ctx.closePath();
+  };
+  ctx.fillStyle = pal.rim;
+  shieldPath(0); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = grad;
+  shieldPath(u * 0.038); ctx.fill();
+  ctx.strokeStyle = 'rgba(32,36,44,0.4)'; ctx.lineWidth = u * 0.009;
+  shieldPath(u * 0.038); ctx.stroke();
+  if (item.id === 'shield_wood') {
+    ctx.strokeStyle = 'rgba(110,74,38,0.55)'; ctx.lineWidth = u * 0.012;
+    for (const fx of [-0.09, 0, 0.09]) {
+      ctx.beginPath(); ctx.moveTo(fx * u, -H * 0.4); ctx.quadraticCurveTo(fx * u * 0.7, 0, fx * u * 0.3, H * 0.34); ctx.stroke();
+    }
+  }
+  // 鋲（びょう）
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  for (const [rx, ry] of [[-0.13, -0.16], [0.13, -0.16], [-0.145, 0.02], [0.145, 0.02], [0, 0.16]]) {
+    ctx.beginPath(); ctx.arc(rx * u, ry * u, u * 0.014, 0, Math.PI * 2); ctx.fill();
+  }
+  // 紋章
+  ctx.fillStyle = pal.emblem;
+  ctx.strokeStyle = outline; ctx.lineWidth = u * 0.01;
+  if (item.id === 'shield_president') {
+    ctx.beginPath();
+    ctx.moveTo(-u * 0.09, u * 0.03); ctx.lineTo(-u * 0.09, -u * 0.06); ctx.lineTo(-u * 0.04, -u * 0.01);
+    ctx.lineTo(0, -u * 0.09); ctx.lineTo(u * 0.04, -u * 0.01); ctx.lineTo(u * 0.09, -u * 0.06);
+    ctx.lineTo(u * 0.09, u * 0.03); ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (item.id === 'shield_silent') {
+    ctx.beginPath(); ctx.arc(u * 0.015, -u * 0.02, u * 0.07, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = pal.faceDark;
+    ctx.beginPath(); ctx.arc(u * 0.05, -u * 0.045, u * 0.06, 0, Math.PI * 2); ctx.fill();
+  } else if (item.id === 'shield_claim') {
+    ctx.beginPath(); ctx.roundRect(-u * 0.085, -u * 0.1, u * 0.17, u * 0.13, u * 0.035); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-u * 0.02, u * 0.03); ctx.lineTo(-u * 0.05, u * 0.09); ctx.lineTo(u * 0.03, u * 0.03); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = `bold ${Math.round(u * 0.11)}px sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('!', 0, -u * 0.032);
+  } else if (item.id === 'shield_paid') {
+    ctx.font = `bold ${Math.round(u * 0.15)}px sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('有', 0, -u * 0.02);
+  } else {
+    // 中央のふくらみ
+    const bg = ctx.createRadialGradient(-u * 0.02, -u * 0.05, u * 0.01, 0, -u * 0.02, u * 0.075);
+    bg.addColorStop(0, '#ffffff');
+    bg.addColorStop(1, pal.faceDark);
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.arc(0, -u * 0.02, u * 0.07, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  if ((item.plus || 0) < 0) {
+    ctx.fillStyle = 'rgba(138,75,42,0.8)';
+    for (const [rx, ry, rr] of [[-0.08, 0.08, 0.02], [0.1, -0.1, 0.016]]) {
+      ctx.beginPath(); ctx.arc(rx * u, ry * u, rr * u, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+// 袖（肩から拳まで）と拳。装備の上から拳を重ねると「握っている」ように見える
+function drawSleeve(x0, y0, x1, y1, size) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#20242c'; ctx.lineWidth = size * 0.095;
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  ctx.strokeStyle = '#26304a'; ctx.lineWidth = size * 0.072;
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  // 袖口（白いカフス）
+  const t = 0.82;
+  ctx.strokeStyle = '#f4efe2'; ctx.lineWidth = size * 0.078;
+  ctx.beginPath();
+  ctx.moveTo(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+  ctx.lineTo(x0 + (x1 - x0) * 0.94, y0 + (y1 - y0) * 0.94);
+  ctx.stroke();
+  ctx.restore();
+}
+function drawFist(x, y, size) {
+  ctx.save();
+  ctx.fillStyle = '#f1d2b6';
+  ctx.strokeStyle = '#20242c'; ctx.lineWidth = size * 0.013;
+  ctx.beginPath(); ctx.ellipse(x, y, size * 0.047, size * 0.052, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = 'rgba(32,36,44,0.45)'; ctx.lineWidth = size * 0.008;
+  for (const fx of [-0.02, 0, 0.02]) {
+    ctx.beginPath();
+    ctx.moveTo(x + fx * size, y - size * 0.038);
+    ctx.quadraticCurveTo(x + fx * size * 1.2, y, x + fx * size, y + size * 0.03);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // 絵で主人公を描く。ダメージ直後は赤く光らせる
@@ -3195,22 +3730,10 @@ function drawHeroSprite(sx, sy, ts, dir, hurt) {
   ctx.ellipse(sx + ts / 2, sy + ts * 0.9, ts * 0.28, ts * 0.09, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // 赤い光は別のキャンバスで絵の形に合わせて塗る
+  // 赤い光は別のキャンバスで絵の形に合わせて塗る（キャッシュして使い回す）
   const dpr = window.devicePixelRatio || 1;
   const px = Math.ceil(size * dpr);
-  if (tintCanvas.width !== px) { tintCanvas.width = px; tintCanvas.height = px; }
-  tintCtx.setTransform(1, 0, 0, 1, 0, 0);
-  tintCtx.clearRect(0, 0, px, px);
-  tintCtx.globalCompositeOperation = 'source-over';
-  if (flip) { tintCtx.translate(px, 0); tintCtx.scale(-1, 1); }
-  if (useAnim) tintCtx.drawImage(sheet, frame * 256, 0, 256, 256, 0, 0, px, px);
-  else tintCtx.drawImage(img, 0, 0, px, px);
-  tintCtx.setTransform(1, 0, 0, 1, 0, 0);
-  if (hurt > 0) {
-    tintCtx.globalCompositeOperation = 'source-atop';
-    tintCtx.fillStyle = `rgba(255,40,40,${hurt * 0.6})`;
-    tintCtx.fillRect(0, 0, px, px);
-  }
+  const heroCanvas = heroTinted(key, flip, useAnim, frame, hurt, px);
   // 歩く動き：足元を軸に、左右に傾けて縦に少し伸ばす
   const swing = Math.sin(state.player.hop * Math.PI); // 0 → 1 → 0
   const H = DATA.view.hero;
@@ -3223,54 +3746,91 @@ function drawHeroSprite(sx, sy, ts, dir, hurt) {
   ctx.translate(footX, footY);
   ctx.rotate(sw * H.tilt * (state.player.stepSide || 1) + ir + attackLean(state.player));
   ctx.scale((1 - sw * H.stretch * 0.5) * isx, (1 + sw * H.stretch) * isy);
-  // 装備中の剣・盾：向きごとに手の位置と体の前後を使い分ける
-  // [x, y, 大きさ, 前後]（x・y・大きさは主人公の絵の大きさに対する割合。F=体の前、B=体の後ろ）
+  // 装備中の剣・盾：主人公の拳の位置に握らせ、袖と拳を重ねて描く
+  // （メニュー用アイコンは貼らない。drawWeaponShape / drawShieldShape 参照）
   const p = state.player;
   const f = (key === 'down' || key === 'up') ? 1 : (flip ? 1 : -1); // 向いている左右
+  const frameNow = useAnim ? frame : 0;
+  const down6 = frameNow === 6;
+  // 向きごとの握り位置 [武器x, 武器y, 盾x, 盾y, 武器の前後, 盾の前後]（size に対する割合）
+  // 主人公の絵で拳がある場所に合わせている（体の外・上すぎると浮いて見える）
   const EQ = {
-    down:   { w: [ 0.27, -0.40, 0.46, 'F'], s: [-0.27, -0.40, 0.38, 'F'] },
-    up:     { w: [ 0.30, -0.38, 0.46, 'B'], s: [-0.30, -0.38, 0.38, 'B'] },
-    side:   { w: [ 0.17, -0.43, 0.46, 'F'], s: [-0.20, -0.42, 0.36, 'B'] },
-    diag:   { w: [ 0.25, -0.41, 0.46, 'F'], s: [-0.26, -0.41, 0.37, 'F'] },
-    updiag: { w: [ 0.27, -0.39, 0.46, 'B'], s: [-0.27, -0.39, 0.37, 'B'] },
-  }[key] || { w: [0.27, -0.40, 0.46, 'F'], s: [-0.27, -0.40, 0.38, 'F'] };
-  const equipImg = (item) => {
-    if (!item || typeof itemIconImage !== 'function') return null;
-    const im = itemIconImage(item.id, true, null);
-    return (im && im.complete && im.naturalWidth) ? im : null;
-  };
-  // 剣：アイコンの持ち手（左下）を手の位置に合わせ、その点を軸に構え・振りを行う
-  const drawWeapon = (layer) => {
-    const im = equipImg(p.weapon);
-    if (!im || EQ.w[3] !== layer) return;
-    const es = size * EQ.w[2];
-    ctx.save();
-    ctx.translate(EQ.w[0] * f * size, EQ.w[1] * size);
-    ctx.scale(f, 1);
-    let rot = -0.45; // 刃を前上に構える
-    if (p.atkT > 0) {
-      const prog = Math.min(p.atkT / 0.7, 1); // 振りかぶり→振り下ろし
-      rot = -1.5 + prog * 2.2;
+    down:   [ 0.155, -0.325, -0.175, -0.345, 'F', 'F'],
+    up:     [ 0.20,  -0.33,  -0.20,  -0.345, 'B', 'B'],
+    side:   [ 0.10,  -0.325, -0.16,  -0.345, 'F', 'B'],
+    diag:   [ 0.16,  -0.325, -0.18,  -0.345, 'F', 'F'],
+    updiag: [ 0.19,  -0.33,  -0.19,  -0.345, 'B', 'B'],
+  }[key] || [0.155, -0.325, -0.175, -0.345, 'F', 'F'];
+  // 歩き・待機で手が少し上下する（体と一緒に動くので一体感が出る）
+  const bob = down6 ? 0 : Math.sin(state.player.hop * Math.PI) * 0.018
+    + (frameNow === 1 || frameNow === 3 ? -0.01 : frameNow === 2 ? 0.008 : 0);
+  let gx = EQ[0] * f * size;
+  let gy = (EQ[1] + bob) * size;
+  const sx2 = EQ[2] * f * size;
+  const sy2 = (EQ[3] - bob * 0.6) * size;
+  // 剣の構え：刃先を外側・前方へ倒す
+  let rot = f * (key === 'side' ? 0.8 : 0.58);
+  if (frameNow === 5) rot = f * 0.3; // やられ：だらりと下がる
+  if (down6) { gx = 0.3 * size; gy = -0.07 * size; rot = 1.45; }
+  // 攻撃：振りかぶり → 振り下ろし → 構えに戻る（戻りも滑らかに）
+  if (p.atkT > 0 && !down6) {
+    const t = p.atkT;
+    const ease = (a, b, k) => a + (b - a) * (k * k * (3 - 2 * k));
+    if (t < 0.35) {
+      const k = t / 0.35;
+      rot = ease(f * 0.58, f * -0.55, k);
+      gx = ease(gx, gx - f * size * 0.04, k);
+      gy = ease(gy, gy - size * 0.06, k);
+    } else if (t < 0.62) {
+      const k = (t - 0.35) / 0.27;
+      rot = ease(f * -0.55, f * 1.85, k);
+      gx = ease(gx - f * size * 0.04, gx + f * size * 0.13, k);
+      gy = ease(gy - size * 0.06, gy + size * 0.05, k);
+    } else {
+      const k = (t - 0.62) / 0.38;
+      rot = ease(f * 1.85, f * 0.58, k);
+      gx = ease(gx + f * size * 0.13, gx, k);
+      gy = ease(gy + size * 0.05, gy, k);
     }
-    ctx.rotate(rot);
-    ctx.drawImage(im, -es * 0.18, -es * 0.82, es, es);
-    ctx.restore();
-  };
-  // 盾：腕の位置に中心を合わせる
-  const drawShield = (layer) => {
-    const im = equipImg(p.shield);
-    if (!im || EQ.s[3] !== layer) return;
-    const es = size * EQ.s[2];
+  }
+  // 肩の位置（袖の付け根）
+  const shW = [f * (key === 'side' ? 0.01 : 0.105) * size, -0.465 * size];
+  const shS = [-f * (key === 'side' ? 0.04 : 0.105) * size, -0.465 * size];
+  const drawWeapon = (layer) => {
+    if (!p.weapon || EQ[4] !== layer) return;
+    if (!down6 && key !== 'up' && key !== 'updiag') drawSleeve(shW[0], shW[1], gx, gy, size);
     ctx.save();
-    ctx.translate(EQ.s[0] * f * size, EQ.s[1] * size);
-    ctx.rotate(f * 0.06);
-    ctx.drawImage(im, -es / 2, -es / 2, es, es);
+    ctx.translate(gx, gy);
+    drawWeaponShape(p.weapon, size, rot);
+    ctx.restore();
+    if (!down6) drawFist(gx, gy, size); // 拳を柄の上に重ねる
+  };
+  const drawShield = (layer) => {
+    if (!p.shield || EQ[5] !== layer) return;
+    const cx2 = down6 ? -0.3 * size : sx2;
+    const cy2 = down6 ? -0.12 * size : sy2;
+    if (!down6 && key !== 'up' && key !== 'updiag') drawSleeve(shS[0], shS[1], cx2, cy2, size);
+    ctx.save();
+    ctx.translate(cx2, cy2);
+    drawShieldShape(p.shield, size, down6 ? -0.2 : -f * 0.07);
     ctx.restore();
   };
   drawShield('B'); drawWeapon('B');
-  ctx.drawImage(tintCanvas, -size / 2, -size * 0.97, size, size);
+  ctx.drawImage(heroCanvas, -size / 2, -size * 0.97, size, size);
   drawShield('F'); drawWeapon('F');
   ctx.restore();
+
+  // 状態異常のアイコン（頭の上）
+  const statusIcons = Object.keys(state.player.status)
+    .filter((id) => state.player.status[id] > 0)
+    .map((id) => DATA.status[id].icon).join('');
+  if (statusIcons) {
+    ctx.font = `${Math.round(ts * 0.34)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const bobY = Math.sin(performance.now() / 280) * ts * 0.03;
+    ctx.fillText(statusIcons, sx + ts / 2, sy - ts * 0.18 + bobY);
+  }
 
   // 向きの目印（足元の小さな矢印）
   const [dx, dy] = DIRS[dir];
@@ -3288,7 +3848,7 @@ function drawHeroSprite(sx, sy, ts, dir, hurt) {
 
 // 主人公を描く（絵が読み込めていなければ、仮の丸で描く）
 function drawPlayer(sx, sy, ts, dir, hurt) {
-  if (heroReady()) {
+  if (heroReady(dir)) {
     drawHeroSprite(sx, sy, ts, dir, hurt);
     return;
   }
@@ -3366,6 +3926,12 @@ let lastTime = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
+  // 村・タイトル画面が全面を覆っている間は、裏の迷宮を描かない（電池の節約）
+  const titleEl = $('title');
+  if (state.inVillage || (!titleEl.classList.contains('hidden') && !titleEl.classList.contains('leaving'))) {
+    requestAnimationFrame(frame);
+    return;
+  }
   const k = Math.min(1, dt * 22);
   const follow = (o) => {
     o.rx += (o.x - o.rx) * k;
@@ -3634,7 +4200,24 @@ $('version').textContent = `game ${GAME_VERSION} / data ${DATA.version || '-'}`;
 loadSave();
 // 敵の絵を先に読み込んでおく（初めて出てきたときに、一瞬だけ丸が出ないように）
 for (const def of Object.values(DATA.enemies)) enemySheet(def);
-startDungeon();   // 村の後ろに表示しておく迷宮（描画のため）
-openVillage();
+if (restoreRunSave()) {
+  // 途中再開データがある：タイトルをタップしたあと、続きから遊ぶか確認する
+  state.pendingResume = true;
+  state.inVillage = false;
+  $('village').classList.add('hidden');
+  renderLog();
+  updateUI();
+} else {
+  startDungeon();   // 村の後ろに表示しておく迷宮（描画のため）
+  openVillage();
+}
 openTitle();
 requestAnimationFrame(frame);
+// アプリを閉じる・切り替えるときにも保存する
+window.addEventListener('pagehide', writeRunSave);
+document.addEventListener('visibilitychange', () => { if (document.hidden) writeRunSave(); });
+// ログをタップすると、過去のログを広げて見られる
+$('log').addEventListener('pointerdown', () => {
+  state.logExpanded = !state.logExpanded;
+  renderLog();
+});
